@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Open a PDF and listen to it read aloud, like an audiobook. Works in your browser; the file never leaves your device.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)">
+  <title>PDF Audiobook Reader</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%A7%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>PDF Audiobook Reader</h1>
+    <p class="tagline">Open a PDF and listen to it. Everything stays on your device.</p>
+  </header>
+
+  <main>
+    <section id="drop-zone" aria-label="Open a PDF">
+      <p>Drag and drop a PDF here, or</p>
+      <input id="file-input" type="file" accept="application/pdf,.pdf">
+      <label class="file-button" for="file-input">Choose a PDF</label>
+    </section>
+
+    <noscript><p class="support-note">This app needs JavaScript turned on.</p></noscript>
+    <p id="support-note" role="alert" hidden></p>
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <label id="natural-voice-setting" class="check">
+      <input id="natural-voice-toggle" type="checkbox">
+      <span>Natural English voice <span class="hint">(large one-time download, best on Wi-Fi)</span></span>
+    </label>
+    <p id="engine-status" role="status" aria-live="polite"></p>
+    <p id="voice-note" role="status" aria-live="polite" hidden></p>
+
+    <section id="ocr-panel" class="panel" aria-label="Text recognition" hidden>
+      <p id="ocr-text" aria-live="polite"></p>
+      <div id="ocr-options" class="row">
+        <label for="ocr-language">Language of the text</label>
+        <select id="ocr-language">
+          <option value="eng">English</option>
+          <option value="ara">Arabic</option>
+          <option value="eng+ara">English + Arabic</option>
+        </select>
+        <button id="ocr-start" class="primary" type="button">Recognize text</button>
+      </div>
+      <div id="ocr-running" class="row" hidden>
+        <progress id="ocr-progress" max="100" value="0" aria-label="Text recognition progress"></progress>
+        <button id="ocr-cancel" type="button">Cancel</button>
+      </div>
+    </section>
+
+    <section id="resume-prompt" class="panel" aria-label="Continue reading" hidden>
+      <p id="resume-text"></p>
+      <div class="row">
+        <button id="resume-yes" class="primary" type="button">Continue</button>
+        <button id="resume-no" type="button">Start from the beginning</button>
+      </div>
+    </section>
+
+    <section id="reader-settings" class="panel" aria-label="Reader settings" hidden>
+      <div class="row">
+        <label class="setting-name" for="speed-input">Speed</label>
+        <input id="speed-input" type="range" min="0.5" max="2" step="0.1" value="1">
+        <output id="speed-value" for="speed-input">1.0×</output>
+      </div>
+      <div class="row">
+        <label class="setting-name" for="voice-select">Voice</label>
+        <select id="voice-select"></select>
+        <label id="all-voices-setting" class="check"><input id="all-voices-toggle" type="checkbox"> Show all voices</label>
+      </div>
+      <div class="row">
+        <form id="page-form" aria-label="Go to page">
+          <label class="setting-name" for="page-input">Go to page</label>
+          <input id="page-input" type="number" min="1" inputmode="numeric">
+          <button type="submit">Go</button>
+        </form>
+        <label class="check"><input id="autoscroll-toggle" type="checkbox" checked> Auto-scroll</label>
+      </div>
+    </section>
+
+    <section id="text-panel" aria-label="Book text"></section>
+  </main>
+
+  <div id="controls" role="group" aria-label="Playback controls">
+    <p id="position"><span id="page-position"></span><span id="time-left"></span></p>
+    <button id="prev-btn" type="button" title="Previous sentence (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled>Previous</button>
+    <button id="play-btn" class="primary" type="button" title="Play / pause (Space)" aria-keyshortcuts="Space" disabled>Play</button>
+    <button id="stop-btn" type="button" title="Stop and go to the start of the page" disabled>Stop</button>
+    <button id="next-btn" type="button" title="Next sentence (Right arrow)" aria-keyshortcuts="ArrowRight" disabled>Next</button>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Local tool settings, not part of the app
+.claude/
+.github/modernize/
+.DS_Store
+
+# Planning notes and voice experiments stay local
+PLAN.md
+samples/arabic-voice-tests/
+__pycache__/

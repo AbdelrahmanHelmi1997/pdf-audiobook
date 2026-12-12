@@ -1,0 +1,737 @@
+import { extractPages, PdfError } from "./pdf.js";
+import { looksReversedArabic } from "./text.js";
+import { processPagesInBackground, forEachInSlices } from "./background.js";
+import { recognizePages } from "./ocr.js";
+import { createPlayer } from "./player.js";
+import { createBrowserSpeech } from "./browser-speech.js";
+import { createKokoroEngine, hasWebGpu, shouldUseNaturalVoiceByDefault, NATURAL_VOICES } from "./kokoro.js";
+import { loadSettings, saveSettings, bookKey, loadProgress, saveProgress, loadOcrText, saveOcrText } from "./storage.js";
+import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
+
+const dropZone = document.getElementById("drop-zone");
+const fileInput = document.getElementById("file-input");
+const statusEl = document.getElementById("status");
+const textPanel = document.getElementById("text-panel");
+const voiceNote = document.getElementById("voice-note");
+const engineStatus = document.getElementById("engine-status");
+const naturalVoiceSetting = document.getElementById("natural-voice-setting");
+const naturalVoiceToggle = document.getElementById("natural-voice-toggle");
+const playBtn = document.getElementById("play-btn");
+const stopBtn = document.getElementById("stop-btn");
+const prevBtn = document.getElementById("prev-btn");
+const nextBtn = document.getElementById("next-btn");
+const controlButtons = [playBtn, stopBtn, prevBtn, nextBtn];
+const readerSettings = document.getElementById("reader-settings");
+const speedInput = document.getElementById("speed-input");
+const speedValue = document.getElementById("speed-value");
+const voiceSelect = document.getElementById("voice-select");
+const allVoicesSetting = document.getElementById("all-voices-setting");
+const allVoicesToggle = document.getElementById("all-voices-toggle");
+const pageForm = document.getElementById("page-form");
+const pageInput = document.getElementById("page-input");
+const autoscrollToggle = document.getElementById("autoscroll-toggle");
+const pagePosition = document.getElementById("page-position");
+const timeLeftEl = document.getElementById("time-left");
+const resumePrompt = document.getElementById("resume-prompt");
+const resumeText = document.getElementById("resume-text");
+const resumeYes = document.getElementById("resume-yes");
+const resumeNo = document.getElementById("resume-no");
+const ocrPanel = document.getElementById("ocr-panel");
+const ocrText = document.getElementById("ocr-text");
+const ocrOptions = document.getElementById("ocr-options");
+const ocrLanguage = document.getElementById("ocr-language");
+const ocrStart = document.getElementById("ocr-start");
+const ocrRunning = document.getElementById("ocr-running");
+const ocrProgress = document.getElementById("ocr-progress");
+const ocrCancel = document.getElementById("ocr-cancel");
+
+const LANGUAGE_NAMES = { ar: "Arabic", en: "English" };
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const scrollBehavior = () => (reducedMotion.matches ? "auto" : "smooth");
+
+function setStatus(message, isError = false) {
+  statusEl.textContent = message;
+  statusEl.classList.toggle("error", isError);
+}
+
+const directionOf = (lang) => (lang === "ar" ? "rtl" : "ltr");
+
+function createSentenceSpan(sentence, pageLang) {
+  const span = document.createElement("span");
+  span.className = "sentence";
+  span.dataset.id = sentence.id;
+  span.textContent = sentence.text;
+  // A sentence in a different language than its page keeps its own direction.
+  if (sentence.lang !== pageLang) {
+    span.lang = sentence.lang;
+    span.dir = directionOf(sentence.lang);
+  }
+  return span;
+}
+
+// Builds the text panel content in small slices so a big book never freezes the page.
+// pendingPages: page numbers still waiting for text recognition.
+// Returns { fragment, spans } (spans[id] = the <span> of sentence id), or null if isStale() turned true.
+async function buildPanel(pages, sentences, pendingPages, isStale) {
+  const sentencesByPage = Map.groupBy(sentences, (s) => s.pageNumber);
+  const fragment = document.createDocumentFragment();
+  const spans = [];
+
+  const buildPage = ({ pageNumber, lang }) => {
+    const section = document.createElement("article");
+    section.className = "page";
+    section.id = `page-${pageNumber}`;
+    section.lang = lang;
+    section.dir = directionOf(lang);
+
+    const label = document.createElement("h2");
+    label.className = "page-label";
+    label.textContent = `Page ${pageNumber}`;
+    label.lang = "en";
+    label.dir = "ltr";
+
+    const body = document.createElement("div");
+    body.className = "page-text";
+    const pageSentences = sentencesByPage.get(pageNumber) || [];
+    if (pendingPages.has(pageNumber)) {
+      section.classList.add("scanned");
+      body.textContent = "(scanned page: its text has not been recognized yet)";
+      body.lang = "en";
+      body.dir = "ltr";
+    } else if (pageSentences.length === 0) {
+      body.textContent = "(no text on this page)";
+    }
+    for (const sentence of pageSentences) {
+      const span = createSentenceSpan(sentence, lang);
+      spans[sentence.id] = span;
+      body.append(span, " ");
+    }
+
+    section.append(label, body);
+    fragment.append(section);
+  };
+
+  const finished = await forEachInSlices(pages, buildPage, isStale);
+  return finished ? { fragment, spans } : null;
+}
+
+// ---------- Playback ----------
+
+const speechSupported = isSpeechSupported();
+const voicesReady = speechSupported ? loadVoices() : Promise.resolve([]);
+
+// Say up front when this browser can't speak at all (the natural English voice still can).
+if (!speechSupported) {
+  const supportNote = document.getElementById("support-note");
+  supportNote.textContent =
+    "This browser can't read text aloud with its own voices. Try a recent Chrome, Edge, Safari or Firefox." +
+    (new URLSearchParams(location.search).get("voice") !== "browser" ? " The natural English voice may still work here." : "");
+  supportNote.hidden = false;
+}
+let sentenceSpans = []; // sentenceSpans[id] is the <span> of that sentence
+let currentSpan = null;
+let bookSentences = [];
+let book = null; // { key, pageCount, wordsFrom } for the open PDF
+let chosenVoices = {}; // browser voice picked per language: { en: "Samantha" }; missing = automatic
+let pickerLang = null; // the language the voice picker is showing voices for
+let rawBook = null; // { file, key, pages } as extracted (OCR fills in page text later)
+let ocrJob = null; // the running text recognition, if any
+
+// The sentence at the reading position (the last one while waiting at the end for OCR).
+const currentSentence = () => bookSentences[Math.min(player.currentIndex, bookSentences.length - 1)];
+
+const ERROR_MESSAGES = {
+  "not-allowed": "The browser blocked speech. Press Play again.",
+  "language-unavailable": "No voice is available for this language. Try Edge on Windows, or install a voice in your system settings.",
+  "voice-unavailable": "The selected voice is not available. Try another voice or browser.",
+};
+
+// English is read by the natural voice (Kokoro) when it is switched on. It has no Arabic, so
+// Arabic, and English when the natural voice is off or failed, use the browser's own voices.
+// Add ?voice=browser to the address to remove the natural voice completely.
+const useNaturalVoice = new URLSearchParams(location.search).get("voice") !== "browser";
+const browserSpeech = createBrowserSpeech({ voiceFor: chosenVoiceFor });
+const kokoro = useNaturalVoice ? createKokoroEngine({ onStatus: showEngineStatus }) : null;
+let naturalVoiceOn = false;
+
+function engineFor(sentence) {
+  return naturalVoiceOn && kokoro?.isUsable() && sentence.lang === "en" ? kokoro : browserSpeech;
+}
+
+// The natural voice is a big download that needs a fast GPU: on by default only on desktops
+// with WebGPU and a normal connection. The user's own choice always wins.
+async function initNaturalVoiceSetting() {
+  if (!kokoro) {
+    naturalVoiceSetting.hidden = true;
+    return;
+  }
+  const saved = loadSettings().naturalVoice;
+  naturalVoiceOn = typeof saved === "boolean" ? saved : await shouldUseNaturalVoiceByDefault();
+  naturalVoiceToggle.checked = naturalVoiceOn;
+  if (naturalVoiceOn) maybeLoadNaturalVoice();
+  else engineStatus.textContent = "Using your device's built-in voice. Switch on the natural English voice for a more human sound.";
+  updateAvailability();
+}
+
+function maybeLoadNaturalVoice() {
+  if (naturalVoiceOn && kokoro && bookSentences.some((s) => s.lang === "en")) kokoro.load().catch(() => {}); // status goes to the page
+}
+
+naturalVoiceToggle.addEventListener("change", async () => {
+  naturalVoiceOn = naturalVoiceToggle.checked;
+  saveSettings({ naturalVoice: naturalVoiceOn });
+  if (naturalVoiceOn && !(await hasWebGpu())) {
+    engineStatus.textContent = "This device has no WebGPU, so the natural voice may be slow.";
+  } else if (!naturalVoiceOn) {
+    engineStatus.textContent = "Using your device's built-in voice.";
+  }
+  maybeLoadNaturalVoice();
+  player.restartIfPlaying(); // hear the change right away
+  updateAvailability();
+});
+
+function showEngineStatus({ state, percent, message }) {
+  if (state === "loading" && message === "warming up") {
+    engineStatus.textContent = "Warming up the natural voice… (first time only, this can take a minute)";
+  } else if (state === "loading") {
+    engineStatus.textContent = `Loading the natural voice… ${percent}% (one-time download, then cached)`;
+  } else if (state === "ready") {
+    engineStatus.textContent = "Natural English voice ready.";
+  } else if (state === "failed") {
+    engineStatus.textContent = `The natural voice could not be loaded (${message}). Using your browser's voice for English instead.`;
+    updateAvailability();
+  }
+}
+
+function highlightSentence(id, { scroll = true } = {}) {
+  currentSpan?.classList.remove("current");
+  currentSpan = sentenceSpans[id] || null;
+  currentSpan?.classList.add("current");
+  if (currentSpan && scroll && autoscrollToggle.checked) currentSpan.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+
+  const sentence = bookSentences[id];
+  if (!sentence) return;
+  if (sentence.lang !== pickerLang) renderVoicePicker();
+  updatePosition();
+  saveBookProgress();
+}
+
+// ---------- Voices ----------
+
+function chosenVoiceFor(lang) {
+  const name = chosenVoices[lang];
+  return (name && getAllVoices().find((v) => v.name === name)) || pickDefaultVoice(lang);
+}
+
+function addOption(label, value, selected) {
+  const option = new Option(label, value, false, selected);
+  voiceSelect.append(option);
+}
+
+// The picker shows voices for the language of the current sentence.
+function renderVoicePicker() {
+  const sentence = currentSentence();
+  pickerLang = sentence ? sentence.lang : null;
+  voiceSelect.replaceChildren();
+  if (!pickerLang) return;
+
+  const usesNatural = engineFor(sentence) === kokoro;
+  allVoicesSetting.hidden = usesNatural;
+  if (usesNatural) {
+    for (const v of NATURAL_VOICES) addOption(`${v.label} · natural`, v.id, v.id === kokoro.voice);
+    return;
+  }
+
+  const langName = LANGUAGE_NAMES[pickerLang] || pickerLang;
+  const voices = allVoicesToggle.checked ? getAllVoices() : getVoicesFor(pickerLang);
+  const chosen = chosenVoices[pickerLang];
+  addOption(voices.length ? `Automatic (best ${langName} voice)` : `Automatic (no ${langName} voice found)`, "", !chosen);
+  for (const v of voices) addOption(`${v.name} (${v.lang})`, v.name, v.name === chosen);
+}
+
+voiceSelect.addEventListener("change", () => {
+  if (allVoicesSetting.hidden) {
+    kokoro.setVoice(voiceSelect.value);
+  } else if (voiceSelect.value) {
+    chosenVoices[pickerLang] = voiceSelect.value;
+  } else {
+    delete chosenVoices[pickerLang];
+  }
+  saveBookProgress();
+  player.restartIfPlaying();
+});
+
+allVoicesToggle.addEventListener("change", renderVoicePicker);
+voicesReady.then(() => renderVoicePicker());
+
+// ---------- Speed, position and time left ----------
+
+const WORDS_PER_MINUTE = 160; // typical speaking speed at 1x
+const countWords = (text) => text.split(/\s+/).filter(Boolean).length;
+
+// wordsFrom[i] = number of words from sentence i to the end of the book.
+function buildWordsFrom(sentences) {
+  const wordsFrom = new Array(sentences.length + 1).fill(0);
+  for (let i = sentences.length - 1; i >= 0; i--) wordsFrom[i] = wordsFrom[i + 1] + countWords(sentences[i].text);
+  return wordsFrom;
+}
+
+function formatDuration(minutes) {
+  if (minutes < 1) return "less than a minute left";
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return h > 0 ? `about ${h} h ${m} min left` : `about ${m} min left`;
+}
+
+function updatePosition() {
+  const sentence = currentSentence();
+  if (!book || !sentence) {
+    pagePosition.textContent = "";
+    timeLeftEl.textContent = "";
+    return;
+  }
+  pagePosition.textContent = `Page ${sentence.pageNumber} of ${book.pageCount}`;
+  timeLeftEl.textContent = formatDuration(book.wordsFrom[player.currentIndex] / (WORDS_PER_MINUTE * player.rate));
+}
+
+function showRate(rate) {
+  speedInput.value = rate;
+  speedValue.textContent = `${Number(rate).toFixed(1)}×`;
+}
+
+speedInput.addEventListener("input", () => showRate(speedInput.value)); // label follows while dragging
+speedInput.addEventListener("change", () => {
+  player.setRate(Number(speedInput.value)); // restarts the current sentence at the new speed
+  updatePosition();
+  saveBookProgress();
+});
+
+// ---------- Saved progress ----------
+
+function saveBookProgress() {
+  if (!book || book.positionPending) return; // don't overwrite the saved place before it is restored
+  const voices = { ...chosenVoices };
+  const naturalVoiceName = kokoro?.voice;
+  const index = Math.min(player.currentIndex, bookSentences.length - 1);
+  saveProgress(book.key, { index, rate: player.rate, voices, naturalVoiceName });
+  saveSettings({ rate: player.rate, voices, naturalVoiceName }); // defaults for the next new book
+}
+
+// Restores speed and voices, and returns the saved sentence index (0 if none).
+function restoreSettings() {
+  const saved = loadProgress(book.key);
+  const defaults = loadSettings();
+  const rate = saved?.rate ?? defaults.rate ?? 1;
+  chosenVoices = { ...(saved?.voices ?? defaults.voices ?? {}) };
+  kokoro?.setVoice(saved?.naturalVoiceName ?? defaults.naturalVoiceName);
+  player.setRate(rate);
+  showRate(rate);
+  const index = saved?.index ?? 0;
+  return index > 0 && index < bookSentences.length ? index : 0;
+}
+
+// Goes to the saved place once the whole book is ready, unless the user already started elsewhere.
+function restorePosition() {
+  if (!book?.positionPending) return;
+  book.positionPending = false;
+  if (player.isPlaying || player.currentIndex !== 0) return;
+  const savedIndex = restoreSettings();
+  player.goTo(savedIndex); // highlights and scrolls to it without playing
+  if (savedIndex > 0) offerToContinue(savedIndex);
+}
+
+function offerToContinue(index) {
+  resumeText.textContent = `Continue from page ${bookSentences[index].pageNumber}?`;
+  resumePrompt.hidden = false;
+}
+
+function hideResumePrompt() {
+  resumePrompt.hidden = true;
+}
+
+resumeYes.addEventListener("click", () => {
+  hideResumePrompt();
+  player.play(player.currentIndex);
+});
+resumeNo.addEventListener("click", () => {
+  hideResumePrompt();
+  player.goTo(0);
+});
+
+const player = createPlayer({
+  engines: kokoro ? [browserSpeech, kokoro] : [browserSpeech],
+  engineFor,
+  onSentenceStart: highlightSentence,
+  onStateChange: (playing) => {
+    playBtn.textContent = playing ? "Pause" : "Play";
+  },
+  onFinished: () => setStatus("Finished reading."),
+  onError: (code) => setStatus(ERROR_MESSAGES[code] || `Speech stopped because of an error (${code}).`, true),
+  moreComing: () => ocrJob !== null || Boolean(rawBook?.loading),
+  onWaiting: () => setStatus(WAITING_MESSAGE),
+});
+const WAITING_MESSAGE = "Waiting for the next page to be recognized…";
+
+function setControlsEnabled(enabled) {
+  for (const button of controlButtons) button.disabled = !enabled;
+}
+
+// Warn if some text in the book can only be spoken by a browser voice that this device lacks.
+async function updateVoiceNote() {
+  await voicesReady;
+  const languages = [...new Set(bookSentences.map((s) => s.lang))];
+  const missing = languages.filter(
+    (lang) => engineFor({ lang }) === browserSpeech && (!speechSupported || getVoicesFor(lang).length === 0)
+  );
+  voiceNote.hidden = missing.length === 0;
+  if (missing.length === 0) return;
+
+  const names = missing.map((lang) => LANGUAGE_NAMES[lang] || lang).join(" and ");
+  voiceNote.textContent = speechSupported
+    ? `No ${names} voice was found on this device, so that text may not be read aloud. Try Edge on Windows, or install a ${names} voice in your system settings.`
+    : `Your browser does not support speech synthesis, so ${names} text cannot be read aloud. Try Chrome, Edge or Safari.`;
+}
+
+function updateAvailability() {
+  const hasText = bookSentences.length > 0;
+  const needsBrowserSpeech = bookSentences.some((s) => engineFor(s) === browserSpeech);
+  setControlsEnabled(hasText && (speechSupported || !needsBrowserSpeech));
+  updateVoiceNote();
+  renderVoicePicker(); // the natural voice may have been switched on/off or failed
+}
+
+// Where the reading position lands in a rebuilt sentence list: same page, same sentence number on it.
+function mapIndex(oldSentences, newSentences, oldIndex) {
+  if (oldSentences.length === 0) return 0;
+  if (oldIndex >= oldSentences.length) return mapIndex(oldSentences, newSentences, oldSentences.length - 1) + 1;
+  const { pageNumber } = oldSentences[oldIndex];
+  const nthOnPage = oldIndex - oldSentences.findIndex((s) => s.pageNumber === pageNumber);
+  const pageStart = newSentences.findIndex((s) => s.pageNumber >= pageNumber);
+  if (pageStart === -1) return newSentences.length;
+  const nextPage = newSentences.findIndex((s) => s.pageNumber > newSentences[pageStart].pageNumber);
+  const pageEnd = nextPage === -1 ? newSentences.length : nextPage;
+  return Math.min(pageStart + nthOnPage, pageEnd - 1);
+}
+
+const needsOcr = (page) => (page.scanned || page.reversedArabic) && !page.recognized;
+
+let showGeneration = 0; // a newer showBook() makes older unfinished ones give up
+
+// (Re)builds the sentences from rawBook and shows them: early while a big PDF is still being read,
+// again when it is complete, and after each OCR page. Returns false if a newer call replaced it.
+async function showBook() {
+  const generation = ++showGeneration;
+  const target = rawBook;
+  const isStale = () => generation !== showGeneration || rawBook !== target;
+
+  const sourcePages = target.pages.map((page) => (needsOcr(page) && page.scanned ? { ...page, text: "" } : page));
+  const pending = new Set(target.pages.filter((p) => needsOcr(p) && p.scanned).map((p) => p.pageNumber));
+  const { pages, sentences } = await processPagesInBackground(sourcePages);
+  if (isStale()) return false;
+  const built = await buildPanel(pages, sentences, pending, isStale);
+  if (!built) return false;
+
+  // From here on everything happens at once, so the reading position stays consistent.
+  const oldSentences = bookSentences;
+  const index = mapIndex(oldSentences, sentences, player.currentIndex);
+  textPanel.replaceChildren(built.fragment);
+  sentenceSpans = built.spans;
+  currentSpan = null;
+  bookSentences = sentences;
+
+  // Text was added while a book is open: keep reading without interruption.
+  if (book && oldSentences.length > 0) {
+    book.wordsFrom = buildWordsFrom(sentences);
+    player.replaceSentences(sentences, index);
+    if (statusEl.textContent === WAITING_MESSAGE) setStatus("");
+    if (index < sentences.length) highlightSentence(index, { scroll: player.isPlaying });
+    updateAvailability();
+    return true;
+  }
+
+  player.setSentences(sentences);
+  maybeLoadNaturalVoice();
+  updateAvailability();
+  if (sentences.length === 0) return true;
+
+  book = { key: target.key, pageCount: target.pageCount, wordsFrom: buildWordsFrom(sentences), positionPending: true };
+  pageInput.max = book.pageCount;
+  readerSettings.hidden = false;
+  restoreSettings();
+  player.goTo(0);
+  if (!target.loading) restorePosition();
+  return true;
+}
+
+function resetPlayer() {
+  book = null; // first, so clearing the player doesn't overwrite saved progress
+  player.setSentences([]);
+  bookSentences = [];
+  setControlsEnabled(false);
+  voiceNote.hidden = true;
+  sentenceSpans = [];
+  currentSpan = null;
+  readerSettings.hidden = true;
+  hideResumePrompt();
+  updatePosition();
+  cancelOcr();
+  rawBook = null;
+  currentLoad = null;
+  ocrPanel.hidden = true;
+}
+
+initNaturalVoiceSetting();
+
+playBtn.addEventListener("click", () => {
+  hideResumePrompt(); // pressing Play answers "continue?" with yes
+  player.toggle();
+});
+
+// Click a sentence to read from there (but not when the user is selecting text).
+textPanel.addEventListener("click", (event) => {
+  const span = event.target.closest(".sentence");
+  if (!span || !window.getSelection().isCollapsed) return;
+  hideResumePrompt();
+  player.play(Number(span.dataset.id));
+});
+
+pageForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!book) return;
+  const pageNumber = Math.min(Math.max(Math.round(Number(pageInput.value)) || 1, 1), book.pageCount);
+  const index = bookSentences.findIndex((s) => s.pageNumber >= pageNumber);
+  if (index === -1) {
+    setStatus(`There is no text from page ${pageNumber} on.`, true);
+    return;
+  }
+  hideResumePrompt();
+  player.goTo(index);
+  sentenceSpans[index]?.scrollIntoView({ block: "center", behavior: scrollBehavior() }); // even with auto-scroll off
+  pageInput.value = "";
+  pageInput.blur(); // so Space controls playback again
+});
+
+autoscrollToggle.checked = loadSettings().autoscroll ?? true;
+autoscrollToggle.addEventListener("change", () => saveSettings({ autoscroll: autoscrollToggle.checked }));
+stopBtn.addEventListener("click", () => player.stop());
+prevBtn.addEventListener("click", () => player.previous());
+nextBtn.addEventListener("click", () => player.next());
+
+// ---------- Keyboard shortcuts ----------
+
+const EARLY_PAGES = 15; // a book with at least twice this many pages is shown after this many
+let currentLoad = null; // identifies the PDF being opened, so a slower earlier one is ignored
+
+const SHORTCUTS = {
+  " ": () => player.toggle(),
+  ArrowLeft: () => player.previous(),
+  ArrowRight: () => player.next(),
+};
+const TYPING_INPUT_TYPES = new Set(["text", "number", "search", "url", "email", "tel", "password", "range"]);
+
+function isTypingTarget(el) {
+  if (el.isContentEditable) return true;
+  if (el.matches("textarea, select")) return true;
+  return el.matches("input") && TYPING_INPUT_TYPES.has(el.type);
+}
+
+function shortcutFor(event) {
+  const usable = player.sentenceCount > 0 && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (!usable || isTypingTarget(event.target) || event.target === fileInput) return null;
+  return SHORTCUTS[event.key] || null;
+}
+
+document.addEventListener("keydown", (event) => {
+  const action = shortcutFor(event);
+  if (!action) return;
+  event.preventDefault();
+  if (!event.repeat) action();
+});
+
+// A focused button would also "click" on Space key-up and toggle twice.
+document.addEventListener("keyup", (event) => {
+  if (event.key === " " && shortcutFor(event)) event.preventDefault();
+});
+
+// ---------- Scanned PDFs (OCR) ----------
+
+const SCANNED_SHARE_TO_ASK = 0.3; // ask about OCR when at least this share of pages has no text
+const OCR_SAVE_EVERY = 5; // pages
+
+// Pages recognized on an earlier visit are reused, as long as the PDF is the same.
+function applySavedOcr() {
+  const saved = loadOcrText(rawBook.key);
+  if (!saved) return;
+  for (const page of rawBook.pages) {
+    const text = saved.pages?.[page.pageNumber];
+    if (needsOcr(page) && typeof text === "string") Object.assign(page, { text, recognized: true });
+  }
+  ocrLanguage.value = saved.language;
+}
+
+function defaultOcrLanguage() {
+  if (rawBook.pages.some((p) => p.reversedArabic)) return "ara";
+  const saved = loadSettings().ocrLanguage;
+  if (saved) return saved;
+  return (navigator.language || "").startsWith("ar") ? "ara" : "eng";
+}
+
+// Shows the "Recognize text?" offer when it is worth it. Returns true if it was shown.
+function offerOcr() {
+  const pages = rawBook.pages;
+  const pending = pages.filter(needsOcr);
+  const scanned = pages.filter((p) => p.scanned).length;
+  const reversed = pending.filter((p) => p.reversedArabic).length;
+  const worthAsking = pending.length > 0 && (scanned / pages.length >= SCANNED_SHARE_TO_ASK || reversed > 0);
+  ocrPanel.hidden = !worthAsking;
+  if (!worthAsking) return false;
+
+  const alreadyDone = pages.some((p) => p.recognized);
+  if (!loadOcrText(rawBook.key)) ocrLanguage.value = defaultOcrLanguage();
+  ocrText.textContent = alreadyDone
+    ? `${pending.length} page${pending.length === 1 ? " still needs" : "s still need"} text recognition. Continue recognizing? (slower)`
+    : reversed > 0 && scanned === 0
+      ? "The Arabic text in this PDF looks scrambled (reversed letters). Recognize the text from the page images instead? (slower)"
+      : `This PDF looks scanned (${pending.length} of ${pages.length} pages have no text). Recognize text? (slower)`;
+  ocrOptions.hidden = false;
+  ocrRunning.hidden = true;
+  return true;
+}
+
+function showOcrProgress({ stage, pageNumber, done, total, percent }) {
+  ocrText.textContent =
+    stage === "loading"
+      ? `Getting the text recognizer ready… ${percent}% (the first time includes a download)`
+      : `Recognizing page ${pageNumber} (${done + 1} of ${total}). You can start listening as soon as pages are done.`;
+  ocrProgress.value = ((done + (stage === "recognizing" ? percent / 100 : 0)) / total) * 100;
+}
+
+async function startOcr() {
+  const target = rawBook;
+  const language = ocrLanguage.value;
+  saveSettings({ ocrLanguage: language });
+  const saved = loadOcrText(target.key);
+  const ocrStore = { language, pages: saved?.language === language ? { ...saved.pages } : {} };
+  let unsaved = 0;
+
+  ocrOptions.hidden = true;
+  ocrRunning.hidden = false;
+  ocrProgress.value = 0;
+  ocrCancel.focus();
+
+  const job = recognizePages({
+    file: target.file,
+    pageNumbers: target.pages.filter(needsOcr).map((p) => p.pageNumber),
+    language,
+    onProgress: (progress) => rawBook === target && showOcrProgress(progress),
+    onPage: (pageNumber, text) => {
+      if (rawBook !== target) return;
+      Object.assign(target.pages.find((p) => p.pageNumber === pageNumber), { text, recognized: true });
+      ocrStore.pages[pageNumber] = text;
+      if (++unsaved >= OCR_SAVE_EVERY) {
+        saveOcrText(target.key, ocrStore);
+        unsaved = 0;
+      }
+      showBook().catch(console.error);
+    },
+  });
+  ocrJob = job;
+
+  let failure = null;
+  let cancelled = false;
+  try {
+    ({ cancelled } = await job.promise);
+  } catch (err) {
+    console.error(err);
+    failure = err;
+  }
+  saveOcrText(target.key, ocrStore);
+  if (ocrJob === job) ocrJob = null;
+  player.wake(); // a player waiting at the end can finish now
+  if (rawBook !== target) return;
+
+  if (statusEl.textContent === WAITING_MESSAGE) setStatus("");
+  if (failure) setStatus(`Text recognition failed: ${failure.message || failure}. Check your connection and try again.`, true);
+  else if (!cancelled) setStatus(`Text recognition finished. ${bookSentences.length} sentences.`);
+  if (!offerOcr()) ocrPanel.hidden = true; // offers to continue if pages are left
+}
+
+function cancelOcr() {
+  ocrJob?.cancel();
+  ocrJob = null;
+}
+
+ocrStart.addEventListener("click", startOcr);
+ocrCancel.addEventListener("click", () => {
+  cancelOcr();
+  player.wake();
+});
+
+// ---------- Loading a PDF ----------
+
+async function handleFile(file) {
+  if (!file) return;
+  resetPlayer();
+  textPanel.replaceChildren();
+
+  const looksLikePdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (!looksLikePdf) {
+    setStatus("That file is not a PDF. Please choose a .pdf file.", true);
+    return;
+  }
+
+  const load = {};
+  currentLoad = load;
+  const isCurrent = () => currentLoad === load;
+
+  // Big books are shown after their first pages, so listening can start while the rest is read.
+  const onPage = (page, total) => {
+    if (!isCurrent()) return;
+    rawBook ||= { file, key: bookKey(file, total), pageCount: total, pages: [], loading: true };
+    page.reversedArabic = !page.scanned && looksReversedArabic(page.text);
+    rawBook.pages.push(page);
+    if (rawBook.pages.length === EARLY_PAGES && total >= EARLY_PAGES * 2) showBook().catch(console.error);
+  };
+
+  try {
+    const pages = await extractPages(file, (n, total) => isCurrent() && setStatus(`Reading page ${n} of ${total}…`), onPage);
+    if (!isCurrent()) return;
+    rawBook ||= { file, key: bookKey(file, 0), pageCount: 0, pages: [] }; // a PDF with no pages
+    rawBook.loading = false;
+    applySavedOcr();
+    setStatus("Preparing the text…");
+    if (!(await showBook())) return; // another PDF was opened meanwhile
+    player.wake(); // a player waiting at the end of the early pages can finish now
+    restorePosition();
+    const offered = offerOcr();
+    const pageCount = `${pages.length} page${pages.length === 1 ? "" : "s"}`;
+    if (bookSentences.length > 0) {
+      setStatus(`Done. ${pageCount}, ${bookSentences.length} sentences from "${file.name}".`);
+    } else if (offered) {
+      setStatus(`Done. ${pageCount} from "${file.name}", but no text was found.`);
+    } else {
+      setStatus("No readable text was found. This PDF may be a scanned document.", true);
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus(err instanceof PdfError ? err.message : "Something went wrong while reading the PDF.", true);
+  }
+}
+
+fileInput.addEventListener("change", () => {
+  handleFile(fileInput.files[0]);
+  fileInput.value = ""; // allow choosing the same file again
+  fileInput.blur(); // so Space controls playback instead of reopening the file dialog
+});
+
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropZone.classList.add("dragover");
+});
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropZone.classList.remove("dragover");
+  handleFile(event.dataTransfer.files[0]);
+});

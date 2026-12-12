@@ -1,0 +1,248 @@
+/* ---------- Colours (light, then dark from the system setting) ---------- */
+
+:root {
+  color-scheme: light;
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --fg: #1c1c1e;
+  --muted: #5f5f66;
+  --border: #d0d0d5;
+  --accent: #2f62d8;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(47, 98, 216, 0.1);
+  --error: #b3261e;
+  --highlight: rgba(255, 196, 0, 0.45);
+  --focus: #1c1c1e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #161618;
+    --surface: #212124;
+    --fg: #ececf0;
+    --muted: #a3a3ab;
+    --border: #3d3d43;
+    --accent: #6d9bff;
+    --accent-fg: #0b1430;
+    --accent-soft: rgba(109, 155, 255, 0.16);
+    --error: #ff8a80;
+    --highlight: rgba(255, 196, 0, 0.3);
+    --focus: #ffffff;
+  }
+}
+
+/* ---------- Base ---------- */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.6;
+}
+
+/* Arabic reads better in a font made for it, a little larger. */
+:lang(ar) { font-family: "Geeza Pro", "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, sans-serif; }
+
+header, main {
+  max-width: 800px;
+  margin: 0 auto;
+  padding-inline: 1rem;
+}
+
+header { padding-block: 1rem 0.25rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+.tagline { margin: 0.25rem 0 0; color: var(--muted); }
+
+main { padding-block: 0.5rem 9rem; } /* room for the fixed controls bar */
+
+button, input, select { font: inherit; color: inherit; }
+
+button {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+select, input[type="number"] {
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+input[type="range"] { accent-color: var(--accent); }
+
+/* Always-visible keyboard focus. */
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem; /* easy to tap */
+  cursor: pointer;
+}
+
+.hint { color: var(--muted); font-size: 0.9rem; }
+
+/* ---------- File picker ---------- */
+
+#drop-zone {
+  border: 2px dashed var(--border);
+  border-radius: 12px;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  background: var(--surface);
+}
+#drop-zone p { margin: 0 0 0.75rem; }
+#drop-zone.dragover { border-color: var(--accent); background: var(--accent-soft); }
+
+#file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+.file-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#file-input:focus-visible + .file-button { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---------- Messages ---------- */
+
+#status { min-height: 1.6em; margin: 0.75rem 0 0; color: var(--muted); }
+#status.error, #voice-note, .support-note, #support-note { color: var(--error); font-weight: 600; }
+#engine-status { margin: 0; min-height: 1.6em; color: var(--muted); }
+#support-note, #voice-note { margin: 0.5rem 0; }
+
+/* ---------- Panels: OCR offer, continue prompt, reader settings ---------- */
+
+.panel {
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.panel p { margin: 0 0 0.5rem; }
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+#resume-prompt { border-color: var(--accent); background: var(--accent-soft); }
+#resume-prompt p { font-weight: 600; }
+
+#reader-settings { display: grid; gap: 0.25rem; }
+.setting-name { font-weight: 600; min-width: 5.5rem; }
+#speed-input { flex: 1 1 10rem; max-width: 20rem; min-height: 2.75rem; }
+#speed-value { min-width: 3rem; font-variant-numeric: tabular-nums; }
+#voice-select { flex: 1 1 12rem; max-width: 26rem; min-width: 0; }
+#page-input { width: 5.5rem; }
+#page-form { display: contents; }
+
+#ocr-progress { flex: 1 1 12rem; height: 0.8rem; accent-color: var(--accent); }
+
+/* ---------- Book text ---------- */
+
+/* Off-screen pages skip layout and painting, which keeps 300+ page books fast. */
+.page {
+  margin: 1.5rem 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
+
+.page-label {
+  display: block;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.page-text { font-size: 1.15rem; line-height: 1.9; }
+.page-text:lang(ar) { font-size: 1.3rem; }
+.page.scanned .page-text { color: var(--muted); font-style: italic; }
+
+.sentence { border-radius: 3px; unicode-bidi: isolate; cursor: pointer; }
+.sentence:hover { background: var(--accent-soft); }
+.sentence.current, .sentence.current:hover { background: var(--highlight); }
+
+/* A sentence in the opposite direction of its page gets its own line; wrapped inline
+   it would interleave its words with the neighbouring sentences. */
+.sentence[dir] { display: block; }
+
+/* ---------- Playback bar, fixed at the bottom ---------- */
+
+#controls {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
+}
+
+#controls button { flex: 1; max-width: 10rem; min-height: 3rem; }
+
+#position {
+  flex: 1 1 100%;
+  margin: 0;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-height: 1.3em;
+  font-variant-numeric: tabular-nums;
+}
+#time-left:not(:empty)::before { content: " · "; }
+
+/* ---------- Phones ---------- */
+
+@media (max-width: 480px) {
+  h1 { font-size: 1.25rem; }
+  .tagline { font-size: 0.9rem; }
+  #drop-zone { padding: 1rem; }
+  #drop-zone p { display: none; } /* no drag and drop on touch screens */
+  .setting-name { min-width: 0; flex-basis: 100%; }
+  #voice-select { flex-basis: 100%; max-width: none; }
+  #controls { gap: 0.35rem; padding-inline: 0.5rem; }
+  #controls button { padding: 0 0.25rem; }
+  .page-text { font-size: 1.1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+}
