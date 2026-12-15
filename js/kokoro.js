@@ -1,9 +1,10 @@
-// Natural-sounding English voice: Kokoro (82M-parameter neural TTS) running fully in the browser.
-// The model downloads once from Hugging Face and is cached by the browser; no text is sent anywhere.
+// Natural-sounding English voice: Kokoro (82M-parameter neural TTS) running on the server
+// that hosts this site (see server/app.py). Nothing is downloaded to the device: each English
+// sentence is sent to the server, which sends back its audio.
 
-const KOKORO_MODULE_URL = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
-const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
+const API_BASE = "api/"; // relative, so it also works when the site lives under a sub-path
 const DEFAULT_VOICE = "af_heart"; // highest-graded Kokoro voice
+const REQUEST_TIMEOUT_MS = 60_000; // a sleeping server can take a while to answer the first time
 
 // The better-graded Kokoro voices, for the voice picker. The first letter sets the accent
 // (a = American, b = British), the second the gender.
@@ -21,53 +22,44 @@ const MIN_SPEED = 0.5;
 const MAX_SPEED = 2;
 const CACHE_LIMIT = 16; // generated sentences kept in memory (the current one plus look-ahead)
 
-// The first generations compile GPU shaders and are slow, so do a few before the user presses Play.
-const WARMUP_SENTENCES = [
-  "Hello there.",
-  "This is a short sentence to get everything ready.",
-  "It was the best of times, it was the worst of times, it was the age of wisdom.",
-];
-
 function codedError(code, message = code) {
   return Object.assign(new Error(message), { code });
 }
 
-export async function hasWebGpu() {
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return Boolean(navigator.gpu && (await navigator.gpu.requestAdapter()));
-  } catch {
-    return false;
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export function isMobileDevice() {
-  const iPadOs = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1; // iPads pretend to be Macs
-  return Boolean(navigator.userAgentData?.mobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || iPadOs;
+// The server answers with a 16-bit mono WAV that has the standard 44-byte header.
+function decodeWav(arrayBuffer) {
+  const view = new DataView(arrayBuffer);
+  const sampleRate = view.getUint32(24, true);
+  const count = (arrayBuffer.byteLength - 44) >> 1;
+  const samples = new Float32Array(count);
+  for (let i = 0; i < count; i++) samples[i] = view.getInt16(44 + i * 2, true) / 32768;
+  return { samples, sampleRate };
 }
 
-// True when the user asked to save data, or is on a slow or cellular connection.
-export function isMeteredConnection() {
-  const connection = navigator.connection;
-  if (!connection) return false;
-  return connection.saveData === true || connection.type === "cellular" || ["slow-2g", "2g", "3g"].includes(connection.effectiveType);
+async function synthesize(text, voice, speed) {
+  const response = await fetchWithTimeout(`${API_BASE}tts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice, speed }),
+  });
+  if (!response.ok) throw new Error(`server answered ${response.status}`);
+  return decodeWav(await response.arrayBuffer());
 }
 
-// The model is a 90-330 MB download and needs a fast GPU, so only turn it on by itself where that makes sense.
-export async function shouldUseNaturalVoiceByDefault() {
-  return !isMobileDevice() && !isMeteredConnection() && (await hasWebGpu());
-}
-
-// WebGPU is much faster (full-precision model, ~326 MB); plain WASM uses the smaller 8-bit model (~92 MB).
-async function chooseBackends() {
-  const wasm = { device: "wasm", dtype: "q8" };
-  return (await hasWebGpu()) ? [{ device: "webgpu", dtype: "fp32" }, wasm] : [wasm];
-}
-
-// onStatus({ state, percent, message }) is called as the model loads.
-// loadModule is only replaced in tests.
-export function createKokoroEngine({ onStatus = () => {}, loadModule = () => import(KOKORO_MODULE_URL) } = {}) {
+// onStatus({ state, percent, message }) is called as the engine connects.
+// synthesizeSpeech is only replaced in tests.
+export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = synthesize } = {}) {
   let state = "idle"; // idle | loading | ready | failed
-  let tts = null;
   let loadPromise = null;
   let voice = DEFAULT_VOICE;
 
@@ -84,43 +76,19 @@ export function createKokoroEngine({ onStatus = () => {}, loadModule = () => imp
     onStatus({ state, percent: 0, message: "", ...details });
   }
 
-  // ---------- Loading ----------
-
-  function createProgressReporter() {
-    const files = new Map();
-    let best = 0;
-    return (event) => {
-      if (event.status !== "progress" || !event.total) return;
-      files.set(event.file, { loaded: event.loaded, total: event.total });
-      const all = [...files.values()];
-      const percent = (all.reduce((sum, f) => sum + f.loaded, 0) / all.reduce((sum, f) => sum + f.total, 0)) * 100;
-      best = Math.max(best, percent); // never go backwards when a new file starts
-      onStatus({ state: "loading", percent: Math.round(best), message: "" });
-    };
-  }
+  // ---------- Connecting ----------
 
   async function doLoad() {
     setState("loading");
-    let lastError = null;
     try {
-      const { KokoroTTS } = await loadModule();
-      for (const backend of await chooseBackends()) {
-        try {
-          tts = await KokoroTTS.from_pretrained(MODEL_ID, { ...backend, progress_callback: createProgressReporter() });
-          break;
-        } catch (err) {
-          console.warn(`Kokoro failed on ${backend.device}:`, err);
-          lastError = err;
-        }
-      }
-      if (!tts) throw lastError || new Error("no backend available");
-
-      setState("loading", { percent: 100, message: "warming up" });
-      for (const text of WARMUP_SENTENCES) await tts.generate(text, { voice, speed: 1 });
+      const response = await fetchWithTimeout(`${API_BASE}health`);
+      if (!response.ok) throw new Error(`server answered ${response.status}`);
+      const { ok } = await response.json();
+      if (!ok) throw new Error("the voice server is still starting");
     } catch (err) {
       console.error("Natural voice unavailable:", err);
-      tts = null;
-      setState("failed", { message: String(err?.message || err) });
+      const message = err?.name === "AbortError" ? "the server did not answer" : String(err?.message || err);
+      setState("failed", { message });
       cancelQueuedJobs("engine-unavailable");
       throw err;
     }
@@ -148,8 +116,7 @@ export function createKokoroEngine({ onStatus = () => {}, loadModule = () => imp
     generating = true;
     const job = queue.shift();
     try {
-      const audio = await tts.generate(job.text, { voice: job.voice, speed: job.speed });
-      job.resolve({ samples: audio.audio, sampleRate: audio.sampling_rate });
+      job.resolve(await synthesizeSpeech(job.text, job.voice, job.speed));
     } catch (err) {
       cache.delete(job.key);
       job.reject(codedError("synthesis-failed", err?.message));
@@ -208,7 +175,7 @@ export function createKokoroEngine({ onStatus = () => {}, loadModule = () => imp
       return state;
     },
 
-    // False once loading has failed; the caller then uses another engine.
+    // False once connecting has failed; the caller then uses another engine.
     isUsable() {
       return state !== "failed";
     },

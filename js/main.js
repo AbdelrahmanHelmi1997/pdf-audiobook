@@ -4,7 +4,7 @@ import { processPagesInBackground, forEachInSlices } from "./background.js";
 import { recognizePages } from "./ocr.js";
 import { createPlayer } from "./player.js";
 import { createBrowserSpeech } from "./browser-speech.js";
-import { createKokoroEngine, hasWebGpu, shouldUseNaturalVoiceByDefault, NATURAL_VOICES } from "./kokoro.js";
+import { createKokoroEngine, NATURAL_VOICES } from "./kokoro.js";
 import { loadSettings, saveSettings, bookKey, loadProgress, saveProgress, loadOcrText, saveOcrText } from "./storage.js";
 import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
 
@@ -159,15 +159,14 @@ function engineFor(sentence) {
   return naturalVoiceOn && kokoro?.isUsable() && sentence.lang === "en" ? kokoro : browserSpeech;
 }
 
-// The natural voice is a big download that needs a fast GPU: on by default only on desktops
-// with WebGPU and a normal connection. The user's own choice always wins.
+// The natural voice runs on the server, so it is on by default. The user's own choice always wins.
 async function initNaturalVoiceSetting() {
   if (!kokoro) {
     naturalVoiceSetting.hidden = true;
     return;
   }
   const saved = loadSettings().naturalVoice;
-  naturalVoiceOn = typeof saved === "boolean" ? saved : await shouldUseNaturalVoiceByDefault();
+  naturalVoiceOn = typeof saved === "boolean" ? saved : true;
   naturalVoiceToggle.checked = naturalVoiceOn;
   if (naturalVoiceOn) maybeLoadNaturalVoice();
   else engineStatus.textContent = "Using your device's built-in voice. Switch on the natural English voice for a more human sound.";
@@ -181,9 +180,7 @@ function maybeLoadNaturalVoice() {
 naturalVoiceToggle.addEventListener("change", async () => {
   naturalVoiceOn = naturalVoiceToggle.checked;
   saveSettings({ naturalVoice: naturalVoiceOn });
-  if (naturalVoiceOn && !(await hasWebGpu())) {
-    engineStatus.textContent = "This device has no WebGPU, so the natural voice may be slow.";
-  } else if (!naturalVoiceOn) {
+  if (!naturalVoiceOn) {
     engineStatus.textContent = "Using your device's built-in voice.";
   }
   maybeLoadNaturalVoice();
@@ -191,11 +188,9 @@ naturalVoiceToggle.addEventListener("change", async () => {
   updateAvailability();
 });
 
-function showEngineStatus({ state, percent, message }) {
-  if (state === "loading" && message === "warming up") {
-    engineStatus.textContent = "Warming up the natural voice… (first time only, this can take a minute)";
-  } else if (state === "loading") {
-    engineStatus.textContent = `Loading the natural voice… ${percent}% (one-time download, then cached)`;
+function showEngineStatus({ state, message }) {
+  if (state === "loading") {
+    engineStatus.textContent = "Connecting to the natural voice…";
   } else if (state === "ready") {
     engineStatus.textContent = "Natural English voice ready.";
   } else if (state === "failed") {

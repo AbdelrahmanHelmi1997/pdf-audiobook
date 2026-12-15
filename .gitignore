@@ -7,3 +7,7 @@
 PLAN.md
 samples/arabic-voice-tests/
 __pycache__/
+
+# Kokoro model files (downloaded at build time, too big for git)
+server/models/
+.venv/
