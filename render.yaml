@@ -1,0 +1,18 @@
+# Render Blueprint: the site + Kokoro voice server on Render's free web service.
+# The free plan has 512 MB of memory and 0.1 CPU, so it uses the small int8 model,
+# and the natural voice is much slower than real time there (the browser voices are not affected).
+services:
+  - type: web
+    name: pdf-audiobook
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Render passes these to the Docker build as build args too.
+      - key: MODEL_FILE
+        value: kokoro-v1.0.int8.onnx
+      - key: KOKORO_THREADS
+        value: "1"

@@ -58,18 +58,15 @@ To turn the natural voice off completely, open `index.html?voice=browser`.
 
 ## Deploy
 
-The app is hosted on a **Hugging Face Space** (free CPU tier, Docker), which serves both the site and the Kokoro voice server.
+**Static site (free, no card):** GitHub Pages serves the repository as plain files. Every push to `main` updates <https://abdelrahmanhelmi1997.github.io/pdf-audiobook/>. It can't run the voice server, so there the app uses the browser's voices.
 
-1. Create a free account at <https://huggingface.co>, then a new Space: *SDK* = **Docker**, template **Blank**, hardware **CPU basic (free)**.
-2. Log in once from this folder: `uvx --from huggingface_hub hf auth login` (use a token with *write* access).
-3. Deploy (again after every change): `deploy/push-to-hf.sh <your-username>/<space-name>`
-4. The Space builds for a few minutes, then the app is live at `https://<your-username>-<space-name>.hf.space`.
+**Site + natural voice on Render (free, no card):** `render.yaml` is a Render Blueprint. In the Render dashboard choose *New → Blueprint*, pick this repository, and apply. Every push to `main` redeploys it. The free plan has 512 MB of memory and 0.1 CPU, so it uses the small int8 model (`MODEL_FILE=kokoro-v1.0.int8.onnx`). Even so, the natural voice is about 9× slower than real time there, so expect long pauses between sentences. The service also sleeps after 15 minutes without visitors and takes about a minute to wake.
 
-Free Spaces go to sleep after about 48 hours without visitors; the next visit wakes them up, which takes a minute or so.
+**Faster natural voice (needs a payment method):**
+- Google Cloud Run: `deploy/deploy-cloud-run.sh <project-id>` (2 vCPU / 2 GB, normally within the free tier).
+- Hugging Face Space (Docker Spaces need PRO): `deploy/push-to-hf.sh <user>/<space>`.
 
-The same `Dockerfile` runs on any Docker host (Fly.io, Render, a VPS). Set `KOKORO_THREADS` to the number of CPU cores the machine really has: too many threads makes speech several times slower.
-
-The site alone (without the natural voice) is still plain static files that any static host, like GitHub Pages, can serve. There the app falls back to the browser's voices.
+The `Dockerfile` runs on any Docker host. It listens on `$PORT` (default 7860). Set `KOKORO_THREADS` to the number of CPU cores the machine really has: too many threads makes speech several times slower. Build with `--build-arg MODEL_FILE=kokoro-v1.0.int8.onnx` for the smaller model.
 
 ## Project layout
 
@@ -89,8 +86,9 @@ js/
   ocr.js            text recognition for scanned pages (Tesseract.js)
   storage.js        saved settings, reading progress and recognized text (localStorage)
 server/app.py       Kokoro text-to-speech server (FastAPI); also serves the site
-Dockerfile          builds the site + server image (used by the Hugging Face Space)
-deploy/             Hugging Face Space settings and the deploy script
+Dockerfile          builds the site + server image (Render, Cloud Run, Hugging Face)
+render.yaml         Render Blueprint (free web service)
+deploy/             deploy scripts for Cloud Run and Hugging Face Spaces
 samples/            test PDFs: English, Arabic, mixed, scanned, broken, 300 and 400 pages
 ```
 

@@ -1,0 +1,11 @@
+# Files uploaded by `gcloud run deploy --source` (only what the Dockerfile needs).
+/*
+!/Dockerfile
+!/.dockerignore
+!/index.html
+!/css/
+!/js/
+!/server/
+/server/*
+!/server/app.py
+!/server/requirements.txt
