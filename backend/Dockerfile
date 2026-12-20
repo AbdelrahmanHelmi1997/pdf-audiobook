@@ -15,12 +15,12 @@ ADD ${MODEL_BASE}/${MODEL_FILE} ${MODEL_BASE}/voices-v1.0.bin /app/models/
 
 COPY app.py .
 
-# KOKORO_THREADS should match the CPU cores the machine really has.
-ENV KOKORO_MODEL_DIR=/app/models KOKORO_MODEL_FILE=${MODEL_FILE} KOKORO_THREADS=2
+# Workers and threads default to 0 = worked out from the CPUs the container may use.
+ENV KOKORO_MODEL_DIR=/app/models KOKORO_MODEL_FILE=${MODEL_FILE} KOKORO_WORKERS=0 KOKORO_THREADS=0
 RUN chown -R user /app
 USER user
 
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

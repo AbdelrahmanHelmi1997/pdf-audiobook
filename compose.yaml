@@ -5,7 +5,9 @@
 #
 # Optional settings (environment variables or a .env file next to this one):
 #   PORT     port on the host (default 8080)
-#   THREADS  CPU cores the backend uses for speech (default 2; more than real cores makes it slower)
+#   WORKERS  sentences the backend makes at the same time (default: 2 on 4+ cores, else 1)
+#   THREADS  CPU cores each of those uses (default: the available cores split between workers)
+#   CPUS     cap on the CPU cores the backend may use (default: all of them)
 #   MODEL    kokoro-v1.0.onnx (best quality, default) or kokoro-v1.0.int8.onnx (smaller, for <1 GB RAM)
 
 services:
@@ -24,5 +26,7 @@ services:
       args:
         MODEL_FILE: ${MODEL:-kokoro-v1.0.onnx}
     environment:
-      KOKORO_THREADS: ${THREADS:-2}
+      KOKORO_WORKERS: ${WORKERS:-0}   # 0 = work it out from the CPUs
+      KOKORO_THREADS: ${THREADS:-0}
+    cpus: ${CPUS:-0}                  # 0 = no limit
     restart: unless-stopped

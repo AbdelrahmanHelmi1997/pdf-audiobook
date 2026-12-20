@@ -21,6 +21,8 @@ export const NATURAL_VOICES = [
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2;
 const CACHE_LIMIT = 16; // generated sentences kept in memory (the current one plus look-ahead)
+const MAX_PARALLEL = 2; // sentences requested at once (the server works on several in parallel)
+const RETRIES = 2; // extra tries when the server is busy (503) or the connection drops
 
 function codedError(code, message = code) {
   return Object.assign(new Error(message), { code });
@@ -46,14 +48,28 @@ function decodeWav(arrayBuffer) {
   return { samples, sampleRate };
 }
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function synthesize(text, voice, speed) {
-  const response = await fetchWithTimeout(`${API_BASE}tts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice, speed }),
-  });
-  if (!response.ok) throw new Error(`server answered ${response.status}`);
-  return decodeWav(await response.arrayBuffer());
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await fetchWithTimeout(`${API_BASE}tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice, speed }),
+      });
+    } catch (err) {
+      if (attempt >= RETRIES || err?.name === "AbortError") throw err; // timeouts are not retried
+      await wait(1000 * (attempt + 1));
+      continue;
+    }
+    if (response.ok) return decodeWav(await response.arrayBuffer());
+    const retryable = response.status === 503 || response.status === 502 || response.status === 504;
+    if (!retryable || attempt >= RETRIES) throw new Error(`server answered ${response.status}`);
+    const retryAfter = Number(response.headers.get("Retry-After")) || attempt + 1;
+    await wait(retryAfter * 1000);
+  }
 }
 
 // onStatus({ state, percent, message }) is called as the engine connects.
@@ -69,7 +85,7 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
 
   const cache = new Map(); // "voice|speed|text" -> Promise<{ samples, sampleRate }>
   let queue = []; // generation jobs not started yet
-  let generating = false;
+  let generating = 0; // requests in progress
 
   function setState(newState, details = {}) {
     state = newState;
@@ -101,7 +117,7 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     return loadPromise;
   }
 
-  // ---------- Generating audio (one sentence at a time, urgent ones first) ----------
+  // ---------- Generating audio (a few sentences at a time, urgent ones first) ----------
 
   function cancelQueuedJobs(code = "canceled") {
     for (const job of queue) {
@@ -111,17 +127,19 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     queue = [];
   }
 
-  async function pump() {
-    if (generating || state !== "ready" || queue.length === 0) return;
-    generating = true;
-    const job = queue.shift();
+  function pump() {
+    while (generating < MAX_PARALLEL && state === "ready" && queue.length > 0) runJob(queue.shift());
+  }
+
+  async function runJob(job) {
+    generating++;
     try {
       job.resolve(await synthesizeSpeech(job.text, job.voice, job.speed));
     } catch (err) {
       cache.delete(job.key);
       job.reject(codedError("synthesis-failed", err?.message));
     }
-    generating = false;
+    generating--;
     pump();
   }
 

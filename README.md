@@ -77,7 +77,9 @@ Optional settings, as environment variables or in a `.env` file next to `compose
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `8080` | Port on the machine |
-| `THREADS` | `2` | CPU cores used for speech. More threads than real cores makes speech slower. |
+| `WORKERS` | auto | Sentences the backend makes at the same time (2 on machines with 4+ cores, else 1) |
+| `THREADS` | auto | CPU cores each worker uses (the available cores split between the workers) |
+| `CPUS` | all | Cap on the CPU cores the backend may use, to leave room for other programs |
 | `MODEL` | `kokoro-v1.0.onnx` | Use `kokoro-v1.0.int8.onnx` (smaller, slightly lower quality) on machines with under 1 GB of free memory |
 
 Stop it with `docker compose down`. After pulling new code, run `docker compose up -d --build` again.
