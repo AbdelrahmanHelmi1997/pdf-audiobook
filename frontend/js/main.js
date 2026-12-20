@@ -22,7 +22,8 @@ const textPanel = document.getElementById("text-panel");
 const voiceNote = document.getElementById("voice-note");
 const engineStatus = document.getElementById("engine-status");
 const naturalVoiceSetting = document.getElementById("natural-voice-setting");
-const naturalVoiceToggle = document.getElementById("natural-voice-toggle");
+const voiceModeInputs = [...document.querySelectorAll('input[name="voice-mode"]')];
+const controlsBar = document.getElementById("controls");
 const playBtn = document.getElementById("play-btn");
 const stopBtn = document.getElementById("stop-btn");
 const prevBtn = document.getElementById("prev-btn");
@@ -175,9 +176,9 @@ async function initNaturalVoiceSetting() {
   }
   const saved = loadSettings().naturalVoice;
   naturalVoiceOn = typeof saved === "boolean" ? saved : true;
-  naturalVoiceToggle.checked = naturalVoiceOn;
+  showVoiceMode();
   if (naturalVoiceOn) maybeLoadNaturalVoice();
-  else engineStatus.textContent = "Using your device's built-in voice. Switch on the natural English voice for a more human sound.";
+  else engineStatus.textContent = "Using your device's built-in voices. Choose “Natural voice” for a more human sound.";
   updateAvailability();
 }
 
@@ -185,16 +186,21 @@ function maybeLoadNaturalVoice() {
   if (naturalVoiceOn && kokoro && bookSentences.some((s) => s.lang === "en")) kokoro.load().catch(() => {}); // status goes to the page
 }
 
-naturalVoiceToggle.addEventListener("change", async () => {
-  naturalVoiceOn = naturalVoiceToggle.checked;
+function showVoiceMode() {
+  for (const input of voiceModeInputs) input.checked = input.value === (naturalVoiceOn ? "natural" : "browser");
+}
+
+function setVoiceMode() {
+  naturalVoiceOn = voiceModeInputs.find((input) => input.checked)?.value === "natural";
   saveSettings({ naturalVoice: naturalVoiceOn });
   if (!naturalVoiceOn) {
-    engineStatus.textContent = "Using your device's built-in voice.";
+    engineStatus.textContent = "Using your device's built-in voices. Nothing is sent anywhere.";
   }
   maybeLoadNaturalVoice();
   player.restartIfPlaying(); // hear the change right away
   updateAvailability();
-});
+}
+for (const input of voiceModeInputs) input.addEventListener("change", setVoiceMode);
 
 function showEngineStatus({ state, message }) {
   if (state === "loading") {
@@ -250,7 +256,8 @@ function renderVoicePicker() {
   const voices = allVoicesToggle.checked ? getAllVoices() : getVoicesFor(pickerLang);
   const chosen = chosenVoices[pickerLang];
   addOption(voices.length ? `Automatic (best ${langName} voice)` : `Automatic (no ${langName} voice found)`, "", !chosen);
-  for (const v of voices) addOption(`${v.name} (${v.lang})`, v.name, v.name === chosen);
+  // Voices that aren't on the device send the text to the browser maker's service: say so.
+  for (const v of voices) addOption(`${v.name} (${v.lang})${v.localService ? "" : " · online"}`, v.name, v.name === chosen);
 }
 
 voiceSelect.addEventListener("change", () => {
@@ -379,7 +386,8 @@ const player = createPlayer({
   onSentenceStart: highlightSentence,
   onStateChange: (playing) => {
     playBtn.classList.toggle("playing", playing);
-    playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    playBtn.setAttribute("aria-pressed", String(playing)); // a toggle: "Play", pressed while playing
+    document.body.classList.toggle("is-playing", playing);
   },
   onFinished: () => setStatus("Finished reading."),
   onError: (code) => setStatus(ERROR_MESSAGES[code] || `Speech stopped because of an error (${code}).`, true),
@@ -476,6 +484,7 @@ async function showBook() {
   readerSettings.hidden = false;
   bookTitleEl.textContent = target.file.name.replace(/\.pdf$/i, "");
   document.body.classList.add("has-book");
+  controlsBar.hidden = false;
   wantedKey = null;
   restoreSettings();
   player.goTo(0);
@@ -1059,3 +1068,10 @@ deleteForm.addEventListener("submit", (event) => {
     location.reload();
   });
 });
+
+// ---------- Player height ----------
+// The fixed player must never cover the page: the page keeps exactly its height free.
+new ResizeObserver(([entry]) => {
+  const height = entry.borderBoxSize?.[0]?.blockSize ?? controlsBar.offsetHeight;
+  document.documentElement.style.setProperty("--player-h", `${Math.ceil(height)}px`);
+}).observe(controlsBar);

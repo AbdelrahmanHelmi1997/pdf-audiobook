@@ -7,14 +7,14 @@
   --card: #fbf8f2;
   --ink: #2b2520;
   --ink-soft: #5d5248;
-  --muted: #877a6c;
+  --muted: #6a5e51;
   --rule: #ddd2c1;
   --rule-strong: #c9bba6;
-  --accent: #b4532a;        /* terracotta */
+  --accent: #a64a22;        /* terracotta */
   --accent-deep: #8f3f1d;
   --accent-ink: #fff8f1;
   --accent-wash: rgba(180, 83, 42, 0.09);
-  --sage: #5f7a5b;
+  --sage: #526b4c;
   --error: #a3341c;
   --marker: rgba(246, 205, 84, 0.62);
   --marker-edge: rgba(236, 186, 48, 0.75);
@@ -37,7 +37,7 @@
     --card: #24201b;
     --ink: #ece3d4;
     --ink-soft: #c9bdab;
-    --muted: #978a7a;
+    --muted: #a3968a;
     --rule: #3a332c;
     --rule-strong: #4c4339;
     --accent: #e08a5c;
@@ -50,7 +50,7 @@
     --marker-edge: rgba(230, 180, 60, 0.45);
     --bar: #2a251f;
     --bar-ink: #ece3d4;
-    --bar-muted: #8f8374;
+    --bar-muted: #a89b8a;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
     --focus: #ece3d4;
   }
@@ -85,13 +85,57 @@ body {
   padding-inline: 1.25rem;
 }
 
-main { padding-block: 0 11rem; } /* room for the fixed controls bar */
+main { padding-block: 0 4rem; }
+/* With a book open, the fixed player sits at the bottom: leave exactly its height free
+   (--player-h is measured by main.js) so nothing is ever hidden behind it. */
+body.has-book main { padding-bottom: calc(var(--player-h, 6rem) + 2.5rem); }
 
 button, input, select { font: inherit; color: inherit; }
 
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
 
 .hint { color: var(--muted); font-size: 0.88rem; }
+
+/* Skip link: off-screen until focused with the keyboard. */
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 20;
+  padding: 0.6rem 1rem;
+  border-radius: 0 0 10px 10px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip-link:focus { top: 0; }
+main:focus { outline: none; }
+
+/* Hidden on screen, still read by screen readers. */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.35em;
+  border: 1px solid var(--rule-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--card);
+  font-family: var(--font-ui);
+  font-size: 0.82em;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--ink);
+}
 
 /* ---------- Masthead ---------- */
 
@@ -220,7 +264,7 @@ h1 .soft { font-style: italic; font-weight: 400; color: var(--ink-soft); }
   stroke-linejoin: round;
 }
 .drop-title { margin: 0.5rem 0 0; font-family: var(--font-display); font-size: 1.35rem; font-weight: 500; }
-.drop-sub { margin: 0.1rem 0 0.75rem; color: var(--muted); font-style: italic; font-family: var(--font-read); }
+.drop-sub { margin: 0.1rem 0 0.75rem; color: var(--ink-soft); font-style: italic; font-family: var(--font-read); }
 .drop-compact { display: none; margin: 0; }
 
 #file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
@@ -245,7 +289,14 @@ h1 .soft { font-style: italic; font-weight: 400; color: var(--ink-soft); }
 #file-input:focus-visible + .file-button { outline: 2px solid var(--focus); outline-offset: 3px; }
 
 /* Once a book is open the picker shrinks to a single line. */
-body.has-book .intro, body.has-book .shelf, body.has-book .signed-out-note { display: none !important; }
+body.has-book .shelf, body.has-book .signed-out-note, body.has-book .privacy-statement { display: none !important; }
+body.has-book .intro {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 body.has-book #drop-zone {
   padding: 0;
   border: 0;
@@ -398,7 +449,41 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .toggle input:checked { background: var(--sage); }
 .toggle input:checked::after { transform: translateX(1rem); }
-#natural-voice-setting { margin-top: 0.75rem; font-size: 0.95rem; }
+/* Privacy promise, right under the file picker. */
+.privacy-statement {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  margin: 1.25rem 0 0;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: var(--paper-deep);
+  color: var(--ink);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+.privacy-statement svg { flex: none; width: 1.25rem; height: 1.25rem; margin-top: 0.1rem; fill: none; stroke: var(--sage); stroke-width: 1.8; stroke-linejoin: round; }
+
+/* How English is read: natural (server) or the browser's own voices. */
+.voice-mode { margin: 1.25rem 0 0; padding: 0; border: 0; display: grid; gap: 0.5rem; }
+.voice-mode legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.74rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.choice {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--card);
+  cursor: pointer;
+}
+.choice:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice input { flex: none; width: 1.1rem; height: 1.1rem; margin: 0.2rem 0 0; accent-color: var(--accent); }
+.choice strong { display: block; font-weight: 600; }
+.choice .hint { display: block; }
+@media (min-width: 640px) { .voice-mode { grid-template-columns: 1fr 1fr; } .voice-mode legend { grid-column: 1 / -1; } }
+
+.shortcuts { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.85rem; }
 
 /* ---------- Panels ---------- */
 
@@ -670,4 +755,8 @@ button.primary.wide { width: 100%; min-height: 3rem; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
 }

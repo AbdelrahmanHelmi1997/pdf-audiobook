@@ -11,8 +11,9 @@ How it stays fast with several listeners:
 - One shared ONNX session, run by KOKORO_WORKERS synthesis threads in parallel, each using
   KOKORO_THREADS CPU cores. Both default to values worked out from the CPUs the container
   may really use.
-- Finished sentences are kept in memory (KOKORO_CACHE_MB), and two listeners asking for the
-  same sentence at once share one synthesis.
+- Two listeners asking for the same sentence at once share one synthesis. Nothing is kept
+  afterwards: no text or audio is cached, written to disk or logged (an optional in-memory
+  cache can be turned on with KOKORO_CACHE_MB).
 - Sentences someone is waiting to hear ("now") go before read-ahead ones, and workers are
   shared fairly between listeners.
 - Requests whose listener has gone (skipped ahead, closed the tab) are dropped before any
@@ -89,7 +90,9 @@ MAX_WAITING = int_env("KOKORO_MAX_QUEUE", 64)  # requests waiting for a worker b
 # Read-ahead requests are turned away much sooner, so a busy server spends its time on
 # sentences people are waiting to hear right now.
 MAX_WAITING_AHEAD = int_env("KOKORO_MAX_QUEUE_AHEAD", WORKERS * 3)
-CACHE_BYTES = int_env("KOKORO_CACHE_MB", 256) * 1024 * 1024
+# Off by default: the site promises that English sentences are not stored, so finished audio
+# (and the text it was made from) is dropped as soon as it is sent. Opt in with KOKORO_CACHE_MB.
+CACHE_BYTES = int_env("KOKORO_CACHE_MB", 0) * 1024 * 1024
 
 kokoro: Kokoro | None = None
 voices: set[str] = set()
