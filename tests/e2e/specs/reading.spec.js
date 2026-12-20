@@ -1,6 +1,19 @@
 import { test, expect } from "@playwright/test";
 import { file, openPdf } from "./helpers.js";
 
+test("the Choose a file button opens the file picker, and the sample button doesn't", async ({ page }) => {
+  await page.goto("/");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("label.file-button")]);
+  await chooser.setFiles(file("english-5-pages.pdf"));
+  await expect(page.locator(".sentence").first()).toBeVisible();
+  // The invisible file input must not sit on top of "Try a sample" (it did in Safari).
+  let opened = false;
+  page.on("filechooser", () => (opened = true));
+  await page.click("#sample-btn-compact");
+  await expect(page.locator("#book-title")).toHaveText("ReadAloud sample");
+  expect(opened).toBe(false);
+});
+
 test("upload, play, pause and keyboard controls", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#controls")).toBeHidden(); // no player until a book is open

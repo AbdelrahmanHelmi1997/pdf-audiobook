@@ -1,8 +1,9 @@
-import { extractPages, PdfError } from "./pdf.js";
+// pdf.js (~470 KB) and the text recognizer are loaded when first needed, not with the page.
+const loadPdf = () => import("./pdf.js");
 import { looksReversedArabic } from "./text.js";
 import { processPagesInBackground, forEachInSlices } from "./background.js";
-import { recognizePages } from "./ocr.js";
 import { contentHash } from "./hash.js";
+import { track } from "./telemetry.js";
 import { createPlayer } from "./player.js";
 import { createBrowserSpeech } from "./browser-speech.js";
 import { createKokoroEngine, NATURAL_VOICES } from "./kokoro.js";
@@ -218,6 +219,7 @@ function showEngineStatus({ state, message }) {
     engineStatus.textContent = "Natural English voice ready.";
   } else if (state === "failed") {
     engineStatus.textContent = `The natural voice could not be reached (${message}). Using your browser's voice for English instead.`;
+    track("voice_fallback");
     if (book) toast("Can't reach the natural voice, so your browser's voice is reading for now. It switches back when the connection returns.");
     updateAvailability();
   }
@@ -686,6 +688,7 @@ function showOcrProgress({ stage, pageNumber, done, total, percent }) {
 }
 
 async function startOcr() {
+  track("ocr_started");
   const target = rawBook;
   const language = ocrLanguage.value;
   saveSettings({ ocrLanguage: language });
@@ -698,6 +701,8 @@ async function startOcr() {
   ocrProgress.value = 0;
   ocrCancel.focus();
 
+  const { recognizePages } = await import("./ocr.js");
+  if (rawBook !== target) return; // another book was opened meanwhile
   const job = recognizePages({
     file: target.file,
     pageNumbers: target.pages.filter(needsOcr).map((p) => p.pageNumber),
@@ -787,6 +792,7 @@ const PROBLEMS = {
 };
 
 function showProblem(code, detail) {
+  track("pdf_failed");
   const [title, body] = PROBLEMS[code] || PROBLEMS.failed;
   showNotice(title, detail ? `${body} (${detail})` : body);
 }
@@ -830,6 +836,7 @@ async function handleFile(file, { sample = false } = {}) {
   };
 
   try {
+    const { extractPages } = await loadPdf();
     const pages = await extractPages(file, onProgress, onPage);
     if (!isCurrent()) return;
     rawBook ||= { file, key: bookKey(file, 0), pageCount: 0, pages: [], sample }; // a PDF with no pages
@@ -859,6 +866,7 @@ async function handleFile(file, { sample = false } = {}) {
       showNotice("This is a different file", `It isn't the same file as “${wantedBook.title}” on your shelf (the contents differ), so it starts from the beginning. Your place in that book is still saved.`, { info: true });
     } else if (bookSentences.length > 0) {
       setStatus(`${pageCount}, ${bookSentences.length} sentences from “${file.name}”.`);
+      if (!sample) track("pdf_opened");
     } else if (!offered) {
       showProblem("empty");
     }
@@ -866,7 +874,7 @@ async function handleFile(file, { sample = false } = {}) {
     if (!isCurrent()) return;
     hideLoading();
     console.error(err);
-    showProblem(err instanceof PdfError ? err.code : "failed");
+    showProblem(["locked", "damaged", "failed"].includes(err?.code) ? err.code : "failed");
   }
 }
 
@@ -918,6 +926,7 @@ const fetchSample = () =>
     }));
 
 async function playSample() {
+  track("sample_played");
   // Inside the click: unlock audio and start connecting to the voice while the PDF loads.
   for (const engine of [browserSpeech, kokoro]) engine?.unlock?.();
   if (naturalVoiceOn) kokoro?.load().catch(() => {});
@@ -935,8 +944,12 @@ async function playSample() {
 for (const id of ["sample-btn", "sample-btn-compact", "notice-sample"]) {
   const button = document.getElementById(id);
   button.addEventListener("click", playSample);
-  button.addEventListener("pointerenter", () => fetchSample().catch(() => {}), { once: true });
-  button.addEventListener("focus", () => fetchSample().catch(() => {}), { once: true });
+  const warm = () => {
+    fetchSample().catch(() => {});
+    loadPdf().catch(() => {});
+  };
+  button.addEventListener("pointerenter", warm, { once: true });
+  button.addEventListener("focus", warm, { once: true });
 }
 
 // ---------- Accounts and the shelf ----------
@@ -1178,7 +1191,10 @@ authForm.addEventListener("submit", async (event) => {
       return;
     }
     const local = allLocalProgress(); // places saved in this browser join the account
-    if (mode === "sign-up") await createAccount(authName.value.trim(), email, password, local);
+    if (mode === "sign-up") {
+      await createAccount(authName.value.trim(), email, password, local);
+      track("account_created");
+    }
     else if (mode === "sign-in") await signIn(email, password, local);
     else await resetPassword(resetToken, password);
     authDialog.close();
@@ -1360,6 +1376,7 @@ sleepSelect.addEventListener("change", () => {
     sleepAtPageEnd = currentSentence()?.pageNumber ?? null;
     sleepLeft.textContent = sleepAtPageEnd ? `Stops after page ${sleepAtPageEnd}` : "";
   } else if (Number(value) > 0) {
+    track("sleep_timer_set");
     sleepDeadline = Date.now() + Number(value) * 60000;
     tickSleep();
     sleepTicker = setInterval(tickSleep, 1000);
@@ -1468,6 +1485,12 @@ if (mediaSession) {
 }
 
 // ---------- Installable app (works offline once visited) ----------
+
+addEventListener("appinstalled", () => track("app_installed"));
+
+// Once the page is up and idle, get pdf.js ready so opening the first PDF isn't slower.
+const whenIdle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+addEventListener("load", () => whenIdle(() => loadPdf().catch(() => {})));
 
 if ("serviceWorker" in navigator && isSecureContext) {
   addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((err) => console.warn("No offline support:", err)));

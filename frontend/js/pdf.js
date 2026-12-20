@@ -40,6 +40,7 @@ async function openPdf(file) {
       rangeChunkSize: RANGE_CHUNK,
       disableAutoFetch: true, // only read the parts of the file that are needed
       disableStream: true,
+      isEvalSupported: false, // the Content-Security-Policy forbids eval
     }).promise;
   } catch (err) {
     if (err.name === "PasswordException") {

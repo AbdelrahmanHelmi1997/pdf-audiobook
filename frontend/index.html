@@ -8,7 +8,6 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f3ede2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1a1714" media="(prefers-color-scheme: dark)">
-  <link rel="canonical" href="/">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -28,7 +27,6 @@
   <script src="js/theme-init.js"></script>
   <link rel="preload" href="fonts/fraunces-latin-normal-400-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/literata-latin-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -119,10 +117,6 @@
       <span><strong>Your PDF never leaves your device.</strong> English sentences are sent to our server only to generate speech and are not stored.</span>
     </p>
 
-    <p id="signed-out-note" class="signed-out-note" hidden>
-      <button id="signed-out-sign-up" class="inline-link" type="button">Make a free account</button> to keep your place across your phone and computer. We only save which page you're on, never the book.
-    </p>
-
     <noscript><p class="support-note">This app needs JavaScript turned on.</p></noscript>
     <p id="support-note" role="alert" hidden></p>
     <p id="status" role="status" aria-live="polite"></p>
@@ -139,6 +133,11 @@
       </label>
     </fieldset>
     <p id="engine-status" role="status" aria-live="polite"></p>
+
+    <!-- Shown once the server says accounts exist; it sits low on the page, so appearing moves nothing. -->
+    <p id="signed-out-note" class="signed-out-note" hidden>
+      <button id="signed-out-sign-up" class="inline-link" type="button">Make a free account</button> and your page follows you to every device. We save the page, never the book.
+    </p>
     <p id="voice-note" role="status" aria-live="polite" hidden></p>
 
     <section id="ocr-panel" class="panel" aria-label="Text recognition" hidden>

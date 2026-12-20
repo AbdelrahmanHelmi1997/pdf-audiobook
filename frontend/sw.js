@@ -2,14 +2,14 @@
 // Strategy: network first (so an update is seen at once), the saved copy when offline.
 // The API (speech, accounts) is never cached: it always goes to the server.
 
-const CACHE = "readaloud-shell-v1";
+const CACHE = "readaloud-shell-v3"; // bump when the file list changes
 const SHELL = [
   "./",
   "manifest.webmanifest",
   "css/style.css",
+  "faq.html",
   "fonts/amiri-arabic-normal-400.woff2",
   "fonts/amiri-arabic-normal-700.woff2",
-  "fonts/fonts.css",
   "fonts/fraunces-latin-ext-italic-400-600.woff2",
   "fonts/fraunces-latin-ext-normal-400-700.woff2",
   "fonts/fraunces-latin-italic-400-600.woff2",
@@ -38,11 +38,14 @@ const SHELL = [
   "js/pdf.js",
   "js/player.js",
   "js/storage.js",
+  "js/telemetry.js",
   "js/text-worker.js",
   "js/text.js",
   "js/theme-init.js",
   "js/voices.js",
+  "privacy.html",
   "samples/sample.pdf",
+  "terms.html",
   "vendor/pdfjs/pdf.min.mjs",
   "vendor/pdfjs/pdf.worker.min.mjs",
 ];

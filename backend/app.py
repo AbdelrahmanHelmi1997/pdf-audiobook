@@ -22,6 +22,7 @@ How it stays fast with several listeners:
 """
 
 import asyncio
+import logging
 import io
 import math
 import os
@@ -43,6 +44,7 @@ from phonemizer.backend import EspeakBackend
 from pydantic import BaseModel, Field
 
 from accounts import router as accounts_router
+from observe import LogServerErrors, router as observe_router
 
 HERE = Path(__file__).resolve().parent
 MODEL_DIR = Path(os.environ.get("KOKORO_MODEL_DIR", HERE / "models"))
@@ -101,6 +103,9 @@ executor: ThreadPoolExecutor | None = None
 # espeak (text -> phonemes) is not thread-safe, but it takes well under a millisecond per
 # sentence, so one lock around it costs nothing. Its backends are made once and reused.
 phonemizer_lock = threading.Lock()
+# espeak's "words count mismatch" warning fires for ordinary sentences and says nothing useful.
+quiet_log = logging.getLogger("readaloud.phonemizer")
+quiet_log.setLevel(logging.ERROR)
 phonemizers: dict[str, EspeakBackend] = {}
 
 
@@ -108,7 +113,7 @@ def phonemize(text: str, lang: str) -> str:
     with phonemizer_lock:
         backend = phonemizers.get(lang)
         if backend is None:
-            backend = phonemizers[lang] = EspeakBackend(lang, preserve_punctuation=True, with_stress=True)
+            backend = phonemizers[lang] = EspeakBackend(lang, preserve_punctuation=True, with_stress=True, logger=quiet_log)
         phonemes = backend.phonemize([text])[0]
     return "".join(p for p in phonemes if p in kokoro.tokenizer.vocab).strip()
 
@@ -249,6 +254,9 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(accounts_router)  # accounts and reading progress (accounts.py)
+app.include_router(observe_router)  # event counts and error reports (observe.py)
+app.add_middleware(LogServerErrors)
+
 
 
 class SpeechRequest(BaseModel):

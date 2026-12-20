@@ -9,6 +9,10 @@
 #   THREADS  CPU cores each of those uses (default: the available cores split between workers)
 #   CPUS     cap on the CPU cores the backend may use (default: all of them)
 #   MODEL    kokoro-v1.0.onnx (best quality, default) or kokoro-v1.0.int8.onnx (smaller, for <1 GB RAM)
+#   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, SITE_URL
+#            send password-reset emails (without them, links are printed in the backend log)
+#   STATS_TOKEN  lets you read the anonymous daily event counts: GET /api/stats with
+#            "Authorization: Bearer <token>"
 
 services:
   frontend:
@@ -28,6 +32,15 @@ services:
     environment:
       KOKORO_WORKERS: ${WORKERS:-0}   # 0 = work it out from the CPUs
       KOKORO_THREADS: ${THREADS:-0}
+      # Password-reset emails (optional; without them the reset link goes to this log).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SITE_URL: ${SITE_URL:-}          # e.g. https://read.example.com, used in emailed links
+      STATS_TOKEN: ${STATS_TOKEN:-}    # set it to read daily event counts at /api/stats
+      COOKIE_SECURE: ${COOKIE_SECURE:-}  # 1 forces Secure cookies (automatic behind HTTPS)
     cpus: ${CPUS:-0}                  # 0 = no limit
     restart: unless-stopped
     volumes:

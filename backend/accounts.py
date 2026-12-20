@@ -135,7 +135,14 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def start_session(response: Response, user_id: int) -> None:
+def _secure(request: Request) -> bool:
+    """Mark the cookie Secure when the site is reached over HTTPS (or COOKIE_SECURE=1).
+    On plain http (localhost, a home network) a Secure cookie would never be sent back."""
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    return COOKIE_SECURE or proto == "https"
+
+
+def start_session(response: Response, user_id: int, request: Request) -> None:
     token = secrets.token_urlsafe(32)
     expires = int(time.time()) + SESSION_DAYS * 86400
     conn = db()
@@ -143,8 +150,12 @@ def start_session(response: Response, user_id: int) -> None:
     conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (_token_hash(token), user_id, expires))
     response.set_cookie(
         SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
-        samesite="lax", secure=COOKIE_SECURE, path="/",
+        samesite="lax", secure=_secure(request), path="/",
     )
+
+
+def end_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax", secure=_secure(request))
 
 
 def current_user(token: str | None) -> sqlite3.Row:
@@ -209,7 +220,7 @@ class Login(BaseModel):
 
 
 @router.post("/auth/register")
-def register(body: Register, response: Response):
+def register(body: Register, request: Request, response: Response):
     email = body.email.strip().lower()
     problem = email_problem(email)  # format, and whether the domain can receive mail
     if problem:
@@ -222,7 +233,7 @@ def register(body: Register, response: Response):
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, "There is already an account with that email. Try signing in.") from None
-    start_session(response, cur.lastrowid)
+    start_session(response, cur.lastrowid, request)
     return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone())
 
 
@@ -260,15 +271,15 @@ def login(body: Login, request: Request, response: Response):
     if not check_password(body.password, row["password"] if row else _DUMMY_HASH) or row is None:
         _record_failure(key)
         raise HTTPException(401, "Wrong email or password.")
-    start_session(response, row["id"])
+    start_session(response, row["id"], request)
     return public_user(row)
 
 
 @router.post("/auth/logout")
-def logout(response: Response, audiobook_session: str | None = Cookie(default=None)):
+def logout(request: Request, response: Response, audiobook_session: str | None = Cookie(default=None)):
     if audiobook_session:
         db().execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(audiobook_session),))
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    end_session_cookie(response, request)
     return {"ok": True}
 
 
@@ -306,7 +317,7 @@ def change_password(body: ChangePassword, request: Request, response: Response,
     conn = db()
     conn.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(body.new), user["id"]))
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))  # other devices sign in again
-    start_session(response, user["id"])  # this one stays signed in
+    start_session(response, user["id"], request)  # this one stays signed in
     return {"ok": True}
 
 
@@ -316,7 +327,7 @@ def delete_account(body: DeleteAccount, request: Request, response: Response,
     user = current_user(audiobook_session)
     _confirm_password(user, body.password, request)
     db().execute("DELETE FROM users WHERE id = ?", (user["id"],))  # sessions and progress cascade
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    end_session_cookie(response, request)
     return {"ok": True}
 
 
@@ -405,7 +416,7 @@ def reset_password(body: Reset, request: Request, response: Response):
     conn.execute("DELETE FROM password_resets WHERE user_id = ?", (row["user_id"],))
     conn.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(body.password), row["user_id"]))
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))  # sign out everywhere
-    start_session(response, row["user_id"])
+    start_session(response, row["user_id"], request)
     return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone())
 
 

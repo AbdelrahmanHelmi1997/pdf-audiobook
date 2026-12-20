@@ -13,7 +13,7 @@ ARG MODEL_BASE=https://github.com/thewh1teagle/kokoro-onnx/releases/download/mod
 ARG MODEL_FILE=kokoro-v1.0.onnx
 ADD ${MODEL_BASE}/${MODEL_FILE} ${MODEL_BASE}/voices-v1.0.bin /app/models/
 
-COPY app.py accounts.py email_check.py ./
+COPY app.py accounts.py email_check.py observe.py ./
 
 # Workers and threads default to 0 = worked out from the CPUs the container may use.
 # Accounts and reading positions (no PDFs) go in /app/data, a volume in compose.yaml.
