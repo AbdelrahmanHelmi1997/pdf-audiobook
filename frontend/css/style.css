@@ -1,4 +1,5 @@
-/* ---------- Colours: paper and ink (light), lamp-lit study (dark) ---------- */
+/* ---------- Colours: paper and ink (light), lamp-lit study (dark) ----------
+   js/theme-init.js sets data-theme on <html> from the saved choice or the system setting. */
 
 :root {
   color-scheme: light;
@@ -29,32 +30,31 @@
   --font-ui: "Instrument Sans", "Avenir Next", "Segoe UI", system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --paper: #1a1714;
-    --paper-deep: #221e1a;
-    --card: #24201b;
-    --ink: #ece3d4;
-    --ink-soft: #c9bdab;
-    --muted: #a3968a;
-    --rule: #3a332c;
-    --rule-strong: #4c4339;
-    --accent: #e08a5c;
-    --accent-deep: #f0a47a;
-    --accent-ink: #1e130c;
-    --accent-wash: rgba(224, 138, 92, 0.12);
-    --sage: #9bb595;
-    --error: #ff9b84;
-    --marker: rgba(230, 180, 60, 0.3);
-    --marker-edge: rgba(230, 180, 60, 0.45);
-    --bar: #2a251f;
-    --bar-ink: #ece3d4;
-    --bar-muted: #a89b8a;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
-    --focus: #ece3d4;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1a1714;
+  --paper-deep: #221e1a;
+  --card: #24201b;
+  --ink: #ece3d4;
+  --ink-soft: #c9bdab;
+  --muted: #a3968a;
+  --rule: #3a332c;
+  --rule-strong: #4c4339;
+  --accent: #e08a5c;
+  --accent-deep: #f0a47a;
+  --accent-ink: #1e130c;
+  --accent-wash: rgba(224, 138, 92, 0.12);
+  --sage: #9bb595;
+  --error: #ff9b84;
+  --marker: rgba(230, 180, 60, 0.3);
+  --marker-edge: rgba(230, 180, 60, 0.45);
+  --bar: #2a251f;
+  --bar-ink: #ece3d4;
+  --bar-muted: #a89b8a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
+  --focus: #ece3d4
 }
+
 
 /* ---------- Base ---------- */
 
@@ -77,7 +77,7 @@ body {
 }
 
 /* Arabic reads better in a font made for it, a little larger. */
-:lang(ar) { font-family: "Geeza Pro", "Noto Naskh Arabic", "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; }
+:lang(ar) { font-family: "Amiri", "Geeza Pro", "Noto Naskh Arabic", "Segoe UI", Tahoma, serif; }
 
 .masthead, main {
   max-width: 46rem;
@@ -555,12 +555,13 @@ input[type="range"] { accent-color: var(--accent); }
 
 .page-text {
   font-family: var(--font-read);
-  font-size: 1.2rem;
+  font-size: var(--read-size, 1.2rem);
   line-height: 1.85;
   font-variation-settings: "opsz" 18;
   hanging-punctuation: first;
 }
-.page-text:lang(ar) { font-family: "Geeza Pro", "Noto Naskh Arabic", "Segoe UI", Tahoma, sans-serif; font-size: 1.32rem; }
+.page-text:lang(ar), .sentence:lang(ar) { font-family: "Amiri", "Geeza Pro", "Noto Naskh Arabic", Tahoma, serif; }
+.page-text:lang(ar) { font-size: calc(var(--read-size, 1.2rem) * 1.12); line-height: 2; }
 .page.scanned .page-text { color: var(--muted); font-style: italic; }
 
 .sentence {
@@ -729,6 +730,121 @@ button.primary.wide { width: 100%; min-height: 3rem; }
   box-shadow: var(--shadow);
 }
 
+/* ---------- Masthead extras ---------- */
+
+.masthead-actions { display: flex; align-items: center; gap: 0.5rem; }
+.theme-toggle { width: 2.5rem; height: 2.5rem; color: var(--ink); }
+.theme-toggle:hover:not(:disabled) { background: var(--accent-wash); }
+.theme-toggle svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.theme-toggle .i-sun, [data-theme="dark"] .theme-toggle .i-moon { display: none; }
+[data-theme="dark"] .theme-toggle .i-sun { display: block; }
+
+/* ---------- Language ---------- */
+
+.lang-chip {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  vertical-align: 0.15em;
+}
+.arabic-line { margin: 0.9rem 0 0; color: var(--ink-soft); display: flex; align-items: center; gap: 0.6rem; }
+.arabic-line .lang-chip { color: var(--sage); }
+.arabic-line [lang="ar"] { font-size: 1.3rem; line-height: 1.4; }
+
+/* ---------- Opening a file: buttons, drag-over ---------- */
+
+.drop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.9rem;
+  padding: 0 1.25rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+}
+.ghost-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.ghost-btn svg { width: 0.95rem; height: 0.95rem; fill: currentColor; }
+.ghost-btn.small, .file-button.small { min-height: 2.4rem; padding: 0 1rem; font-size: 0.92rem; }
+.drop-note { margin: 0.85rem 0 0; color: var(--muted); font-size: 0.86rem; }
+
+.drop-over { display: none; margin: 0.5rem 0 0; font-family: var(--font-display); font-size: 1.35rem; font-weight: 500; color: var(--accent); }
+#drop-zone.dragover .drop-title, #drop-zone.dragover .drop-sub, #drop-zone.dragover .drop-actions, #drop-zone.dragover .drop-note { display: none; }
+#drop-zone.dragover .drop-over { display: block; }
+#drop-zone.dragover { border-style: solid; border-width: 2px; padding-block: 3.2rem; }
+#drop-zone.dragover .drop-icon { transform: translateY(-3px); transition: transform 0.2s; }
+
+/* ---------- States: loading, problems, empty ---------- */
+
+.state-card {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  margin: 1.25rem 0 0;
+  padding: 1rem 1.1rem;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+}
+.state-text { flex: 1; min-width: 0; }
+.state-title { margin: 0; font-family: var(--font-display); font-size: 1.15rem; font-weight: 500; }
+.state-body { margin: 0.2rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+.state-body:empty { display: none; }
+.state-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.85rem; }
+.state-icon { flex: none; width: 1.6rem; height: 1.6rem; margin-top: 0.1rem; fill: none; stroke: var(--error); stroke-width: 1.8; stroke-linecap: round; }
+.notice { border-color: color-mix(in srgb, var(--error) 35%, var(--rule)); }
+.notice.info .state-icon { stroke: var(--accent); }
+.notice.info { border-color: var(--rule); }
+
+.loading-card { flex-direction: column; gap: 0.7rem; }
+.loading-card progress { width: 100%; height: 6px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 6px; background: var(--rule); overflow: hidden; accent-color: var(--accent); }
+.loading-card progress::-webkit-progress-bar { background: var(--rule); border-radius: 6px; }
+.loading-card progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; transition: width 0.2s; }
+.loading-card progress::-moz-progress-bar { background: var(--accent); border-radius: 6px; }
+/* No value yet (opening the file): a gentle sweep instead of a bar. */
+.loading-card progress:indeterminate { background: linear-gradient(90deg, var(--rule) 30%, var(--accent) 50%, var(--rule) 70%) 0 0 / 300% 100%; animation: sweep 1.4s linear infinite; }
+.loading-card progress:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes sweep { to { background-position: -300% 0; } }
+
+.shelf-empty { display: flex; gap: 1rem; align-items: center; padding: 1.25rem 0; color: var(--ink-soft); }
+.shelf-empty svg { flex: none; width: 2.6rem; height: 2.6rem; fill: none; stroke: var(--rule-strong); stroke-width: 1.8; stroke-linejoin: round; }
+.shelf-empty p { margin: 0; font-family: var(--font-read); }
+
+/* ---------- Reader controls ---------- */
+
+.segmented { display: inline-flex; align-items: center; border: 1px solid var(--rule-strong); border-radius: 999px; overflow: hidden; }
+.segmented button { min-height: 2.4rem; min-width: 2.75rem; border: 0; border-radius: 0; background: transparent; font-weight: 600; }
+.segmented button:hover:not(:disabled) { background: var(--accent-wash); }
+.segmented output { min-width: 3.4rem; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.9rem; border-inline: 1px solid var(--rule); line-height: 2.4rem; }
+#sleep-select { min-width: 10rem; }
+
+/* ---------- Player: progress, language, "speaking" waves ---------- */
+
+.now { flex: 1 1 auto; min-width: 0; display: grid; gap: 0.45rem; }
+.meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.4rem; }
+#controls .lang-chip { color: var(--bar-ink); opacity: 0.85; }
+.progress-track { height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.progress-track span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width 0.4s ease; }
+
+.wave { display: inline-flex; align-items: flex-end; gap: 3px; height: 1.1rem; width: 1.3rem; flex: none; opacity: 0.35; }
+.wave i { flex: 1; height: 30%; border-radius: 2px; background: var(--bar-ink); }
+.is-playing .wave { opacity: 1; }
+.is-playing .wave i { background: var(--accent); animation: wave 1s ease-in-out infinite; }
+.is-playing .wave i:nth-child(2) { animation-delay: -0.6s; }
+.is-playing .wave i:nth-child(3) { animation-delay: -0.3s; }
+.is-playing .wave i:nth-child(4) { animation-delay: -0.8s; }
+@keyframes wave { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+@media (prefers-reduced-motion: reduce) { .is-playing .wave i { height: 70%; } }
+
 /* ---------- Phones ---------- */
 
 @media (max-width: 560px) {
@@ -743,10 +859,15 @@ button.primary.wide { width: 100%; min-height: 3rem; }
   .drop-title, .drop-sub, .drop-icon { display: none; } /* no drag and drop on touch screens */
   .setting-name { min-width: 0; flex-basis: 100%; }
   #voice-select { flex-basis: 100%; max-width: none; }
-  .page-text { font-size: 1.1rem; }
+  .page-text { font-size: calc(var(--read-size, 1.2rem) * 0.92); }
   #controls { width: calc(100% - 1rem); bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-radius: 18px; padding: 0.55rem 0.6rem 0.6rem; }
   .controls-inner { flex-wrap: wrap; justify-content: center; gap: 0.35rem; }
-  #position { flex-basis: 100%; text-align: center; }
+  .now { flex-basis: 100%; }
+  #position { text-align: center; }
+  .meta-line { justify-content: center; }
+  .wave { display: none; }
+  .masthead-actions { gap: 0.25rem; }
+  .theme-toggle { width: 2.3rem; height: 2.3rem; }
   .book { grid-template-columns: 2rem 1fr auto; gap: 0.2rem 0.75rem; }
   #resume-prompt { bottom: calc(8.2rem + env(safe-area-inset-bottom, 0px)); width: calc(100% - 1rem); }
   .dialog-body { padding: 1.75rem 1.25rem 1.25rem; }

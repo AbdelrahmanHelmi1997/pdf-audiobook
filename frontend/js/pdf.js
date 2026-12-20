@@ -4,7 +4,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs";
 
 // Error with a message that is safe to show to the user.
-export class PdfError extends Error {}
+// code: "locked" (password), "damaged" (not a valid PDF), "failed" (anything else).
+export class PdfError extends Error {
+  constructor(message, code = "failed") {
+    super(message);
+    this.code = code;
+  }
+}
 
 // Opens the file and returns the PDF.js document.
 async function openPdf(file) {
@@ -13,12 +19,12 @@ async function openPdf(file) {
     return await pdfjsLib.getDocument({ data }).promise;
   } catch (err) {
     if (err.name === "PasswordException") {
-      throw new PdfError("This PDF is password-protected. Remove the password and try again.");
+      throw new PdfError("This PDF is password-protected. Remove the password and try again.", "locked");
     }
     if (err.name === "InvalidPDFException") {
-      throw new PdfError("This file is not a valid PDF, or it is corrupted.");
+      throw new PdfError("This file is not a valid PDF, or it is corrupted.", "damaged");
     }
-    throw new PdfError("Could not open this PDF: " + (err.message || "unknown error"));
+    throw new PdfError("Could not open this PDF: " + (err.message || "unknown error"), err.name === "InvalidPDFException" ? "damaged" : "failed");
   }
 }
 

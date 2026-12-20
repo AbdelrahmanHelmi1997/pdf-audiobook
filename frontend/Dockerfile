@@ -5,3 +5,6 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html /usr/share/nginx/html/
 COPY css /usr/share/nginx/html/css
 COPY js /usr/share/nginx/html/js
+COPY fonts /usr/share/nginx/html/fonts
+COPY icons /usr/share/nginx/html/icons
+COPY samples /usr/share/nginx/html/samples

@@ -3,24 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Open a PDF and listen to it read aloud, like an audiobook. The file never leaves your device.">
+  <title>ReadAloud: listen to any PDF, in English or Arabic</title>
+  <meta name="description" content="Open a PDF and hear it read aloud, sentence by sentence, in English or Arabic. Your PDF never leaves your device. Free, with optional accounts that remember your page.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f3ede2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1a1714" media="(prefers-color-scheme: dark)">
-  <title>Read Aloud · PDF audiobooks</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b4532a'/%3E%3Cpath d='M18 20h12a6 6 0 0 1 6 6v20a5 5 0 0 0-5-5H18zM46 20H34a6 6 0 0 0-6 6v20a5 5 0 0 1 5-5h13z' fill='%23f3ede2' opacity='.95'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Literata:ital,opsz,wght@0,7..72,400..600;1,7..72,400&family=Instrument+Sans:wght@400..600&display=swap">
+  <link rel="canonical" href="/">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ReadAloud">
+  <meta property="og:title" content="ReadAloud: hand it a book, put the kettle on">
+  <meta property="og:description" content="Open a PDF and hear it read aloud, in English or Arabic. Your PDF never leaves your device.">
+  <meta property="og:image" content="icons/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ReadAloud: Hand it a book. Put the kettle on.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ReadAloud: hand it a book, put the kettle on">
+  <meta name="twitter:description" content="Open a PDF and hear it read aloud, in English or Arabic. Your PDF never leaves your device.">
+  <meta name="twitter:image" content="icons/og-image.png">
+  <script src="js/theme-init.js"></script>
+  <link rel="preload" href="fonts/fraunces-latin-normal-400-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/literata-latin-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="masthead">
-    <a class="wordmark" href="./" aria-label="Read Aloud, home">
+    <a class="wordmark" href="./" aria-label="ReadAloud, home">
       <svg class="wordmark-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M10 16h14a8 8 0 0 1 8 8v26a6 6 0 0 0-6-6H10zM54 16H40a8 8 0 0 0-8 8v26a6 6 0 0 1 6-6h16z"/></svg>
       <span>Read<em>Aloud</em></span>
     </a>
+    <div class="masthead-actions">
+    <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Dark theme" aria-pressed="false" title="Switch between light and dark">
+      <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    </button>
     <div id="account-area" class="account-area" hidden>
       <button id="sign-in-btn" class="link-button" type="button">Sign in</button>
       <button id="sign-up-btn" class="pill" type="button">Create account</button>
@@ -30,6 +52,7 @@
         <button id="sign-out-btn" class="link-button" type="button">Sign out</button>
       </div>
     </div>
+    </div>
   </header>
 
   <main id="main" tabindex="-1">
@@ -37,25 +60,58 @@
       <p class="eyebrow">Your PDFs, read out loud</p>
       <h1>Hand it a book.<br><span class="soft">Put the kettle on.</span></h1>
       <p class="lede">Open any PDF and it reads to you, sentence by sentence, in English or Arabic. Sign in and it remembers your page on every device you use.</p>
+      <p class="arabic-line"><span class="lang-chip">AR</span> <span lang="ar" dir="rtl">يقرأ لك كتبك بالعربية والإنجليزية</span></p>
     </section>
 
     <section id="drop-zone" aria-label="Open a PDF">
       <div class="drop-inner">
         <svg class="drop-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M28 6v10h10"/><path d="M24 34V22m-5 5 5-5 5 5"/></svg>
         <p class="drop-title">Drop a PDF here</p>
+        <p class="drop-over" aria-hidden="true">Let go to open it</p>
         <p class="drop-sub">or</p>
         <input id="file-input" type="file" accept="application/pdf,.pdf">
-        <label class="file-button" for="file-input">Choose a file</label>
+        <div class="drop-actions">
+          <label class="file-button" for="file-input">Choose a file</label>
+          <button id="sample-btn" class="ghost-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            Try a sample
+          </button>
+        </div>
+        <p class="drop-note">No upload, no account needed.</p>
       </div>
-      <p class="drop-compact">Reading something else? <label class="inline-link" for="file-input">Open another PDF</label></p>
+      <p class="drop-compact">Reading something else? <label class="inline-link" for="file-input">Open another PDF</label> or <button class="inline-link" type="button" id="sample-btn-compact">play the sample</button></p>
+    </section>
+
+    <section id="loading" class="state-card loading-card" aria-live="polite" hidden>
+      <div class="state-text">
+        <p class="state-title" id="loading-title">Opening your PDF…</p>
+        <p class="state-body" id="loading-detail"></p>
+      </div>
+      <progress id="loading-progress" max="100" aria-labelledby="loading-title"></progress>
+    </section>
+
+    <section id="notice" class="state-card notice" role="alert" hidden>
+      <svg class="state-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.2v.3"/></svg>
+      <div class="state-text">
+        <p class="state-title" id="notice-title"></p>
+        <p class="state-body" id="notice-body"></p>
+        <div class="state-actions">
+          <label class="file-button small" for="file-input">Choose another file</label>
+          <button id="notice-sample" class="ghost-btn small" type="button">Try the sample</button>
+        </div>
+      </div>
     </section>
 
     <section id="shelf" class="shelf" aria-labelledby="shelf-title" hidden>
       <div class="shelf-head">
-        <h2 id="shelf-title">Your shelf</h2>
-        <p class="hint">Open the same file again to pick up where you stopped.</p>
+        <h2 id="shelf-title">Continue reading</h2>
+        <p class="hint">Open the same file again, on any device, to pick up where you stopped.</p>
       </div>
       <ol id="shelf-list" class="shelf-list"></ol>
+      <div id="shelf-empty" class="shelf-empty" hidden>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 10h10a5 5 0 0 1 5 5v24a4 4 0 0 0-4-4H8zM40 10H30a5 5 0 0 0-5 5v24a4 4 0 0 1 4-4h11z"/></svg>
+        <p><strong>Nothing here yet.</strong> Open a PDF, or try the sample, and the book you're reading will wait for you here.</p>
+      </div>
     </section>
 
     <p class="privacy-statement" id="privacy-statement">
@@ -122,6 +178,27 @@
         <label id="all-voices-setting" class="check"><input id="all-voices-toggle" type="checkbox"> Show all voices</label>
       </div>
       <div class="row">
+        <span class="setting-name" id="text-size-label">Text size</span>
+        <div class="segmented" role="group" aria-labelledby="text-size-label">
+          <button id="text-smaller" type="button" aria-label="Smaller text">A−</button>
+          <output id="text-size-value" aria-live="polite">100%</output>
+          <button id="text-larger" type="button" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+      <div class="row">
+        <label class="setting-name" for="sleep-select">Sleep timer</label>
+        <select id="sleep-select">
+          <option value="0">Off</option>
+          <option value="5">5 minutes</option>
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="45">45 minutes</option>
+          <option value="60">1 hour</option>
+          <option value="page">End of this page</option>
+        </select>
+        <span id="sleep-left" class="hint" aria-live="polite"></span>
+      </div>
+      <div class="row">
         <form id="page-form" aria-label="Go to page">
           <label class="setting-name" for="page-input">Page</label>
           <input id="page-input" type="number" min="1" inputmode="numeric" placeholder="#">
@@ -137,7 +214,11 @@
 
   <div id="controls" role="region" aria-label="Player" hidden>
     <div class="controls-inner">
-      <p id="position"><span id="book-title"></span><span id="page-position"></span><span id="time-left"></span></p>
+      <div class="now">
+        <p id="position"><span id="book-title"></span><span class="meta-line"><span id="lang-chip" class="lang-chip" hidden></span><span id="page-position"></span><span id="time-left"></span></span></p>
+        <div class="progress-track" id="progress-track" role="progressbar" aria-label="Progress through the book" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progress-fill"></span></div>
+      </div>
+      <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <div class="buttons" role="group" aria-label="Playback controls" aria-describedby="shortcuts">
         <button id="prev-btn" class="icon-btn" type="button" title="Previous sentence (Left arrow)" aria-label="Previous sentence" aria-keyshortcuts="ArrowLeft" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5 9 12l10 7z"/></svg>

@@ -53,6 +53,9 @@ const ocrRunning = document.getElementById("ocr-running");
 const ocrProgress = document.getElementById("ocr-progress");
 const ocrCancel = document.getElementById("ocr-cancel");
 const bookTitleEl = document.getElementById("book-title");
+const langChip = document.getElementById("lang-chip");
+const progressFill = document.getElementById("progress-fill");
+const progressTrack = document.getElementById("progress-track");
 
 const LANGUAGE_NAMES = { ar: "Arabic", en: "English" };
 
@@ -146,6 +149,9 @@ let pickerLang = null; // the language the voice picker is showing voices for
 let rawBook = null; // { file, key, pages } as extracted (OCR fills in page text later)
 let ocrJob = null; // the running text recognition, if any
 let wantedKey = null; // the shelf book the user asked to continue, until they open a file
+let sleepDeadline = null; // sleep timer: ms timestamp, for the minutes options
+let sleepAtPageEnd = null; // sleep timer: page number, for "end of this page"
+let sleepTicker = null;
 
 // The sentence at the reading position (the last one while waiting at the end for OCR).
 const currentSentence = () => bookSentences[Math.min(player.currentIndex, bookSentences.length - 1)];
@@ -221,6 +227,10 @@ function highlightSentence(id, { scroll = true } = {}) {
 
   const sentence = bookSentences[id];
   if (!sentence) return;
+  if (sleepAtPageEnd !== null && sentence.pageNumber > sleepAtPageEnd && player.isPlaying) {
+    player.pause();
+    endSleepTimer("The sleep timer paused reading at the end of the page.");
+  }
   if (sentence.lang !== pickerLang) renderVoicePicker();
   updatePosition();
   saveBookProgress();
@@ -299,10 +309,20 @@ function updatePosition() {
   if (!book || !sentence) {
     pagePosition.textContent = "";
     timeLeftEl.textContent = "";
+    langChip.hidden = true;
+    progressFill.style.width = "0%";
     return;
   }
   pagePosition.textContent = `Page ${sentence.pageNumber} of ${book.pageCount}`;
   timeLeftEl.textContent = formatDuration(book.wordsFrom[player.currentIndex] / (WORDS_PER_MINUTE * player.rate));
+  langChip.hidden = false;
+  langChip.textContent = sentence.lang === "ar" ? "AR" : "EN";
+  langChip.title = `Reading ${LANGUAGE_NAMES[sentence.lang] || sentence.lang}`;
+  langChip.setAttribute("aria-label", langChip.title);
+  const total = book.wordsFrom[0] || 1;
+  const percent = Math.round(((total - book.wordsFrom[Math.min(player.currentIndex, bookSentences.length)]) / total) * 100);
+  progressFill.style.width = `${percent}%`;
+  progressTrack.setAttribute("aria-valuenow", String(percent));
 }
 
 function showRate(rate) {
@@ -320,7 +340,7 @@ speedInput.addEventListener("change", () => {
 // ---------- Saved progress ----------
 
 function saveBookProgress() {
-  if (!book || book.positionPending) return; // don't overwrite the saved place before it is restored
+  if (!book || book.positionPending || book.sample) return; // not before the saved place is restored; never the sample
   const voices = { ...chosenVoices };
   const naturalVoiceName = kokoro?.voice;
   const index = Math.min(player.currentIndex, bookSentences.length - 1);
@@ -479,7 +499,7 @@ async function showBook() {
   updateAvailability();
   if (sentences.length === 0) return true;
 
-  book = { key: target.key, pageCount: target.pageCount, wordsFrom: buildWordsFrom(sentences), positionPending: true };
+  book = { key: target.key, pageCount: target.pageCount, wordsFrom: buildWordsFrom(sentences), positionPending: true, sample: Boolean(target.sample) };
   pageInput.max = book.pageCount;
   readerSettings.hidden = false;
   bookTitleEl.textContent = target.file.name.replace(/\.pdf$/i, "");
@@ -699,14 +719,60 @@ ocrCancel.addEventListener("click", () => {
 
 // ---------- Loading a PDF ----------
 
-async function handleFile(file) {
+// ---------- Opening a file: loading, problems ----------
+
+const loadingCard = document.getElementById("loading");
+const loadingTitle = document.getElementById("loading-title");
+const loadingDetail = document.getElementById("loading-detail");
+const loadingProgress = document.getElementById("loading-progress");
+const noticeCard = document.getElementById("notice");
+const noticeTitle = document.getElementById("notice-title");
+const noticeBody = document.getElementById("notice-body");
+
+function showLoading(title, detail = "", fraction = null) {
+  loadingCard.hidden = false;
+  loadingTitle.textContent = title;
+  loadingDetail.textContent = detail;
+  if (fraction === null) loadingProgress.removeAttribute("value"); // still opening: no amount yet
+  else loadingProgress.value = Math.round(fraction * 100);
+}
+
+const hideLoading = () => (loadingCard.hidden = true);
+
+// A problem with the file, in plain words, with a way forward.
+function showNotice(title, body, { info = false } = {}) {
+  noticeCard.hidden = false;
+  noticeCard.classList.toggle("info", info);
+  noticeTitle.textContent = title;
+  noticeBody.textContent = body;
+}
+
+const hideNotice = () => (noticeCard.hidden = true);
+
+const PROBLEMS = {
+  "not-pdf": ["That file isn't a PDF", "Choose a file that ends in .pdf. Word documents and e-books need to be saved as PDF first."],
+  locked: ["This PDF is locked with a password", "Open it in a PDF app, save a copy without the password, then open that copy here."],
+  damaged: ["This PDF looks damaged", "It couldn't be read. Try downloading it again, or choose another file."],
+  empty: ["No text in this PDF", "It has no pages with readable text. If it's a scan of paper pages, it may be too faint to recognize."],
+  failed: ["Something went wrong reading this PDF", "Try opening it again. If it keeps happening, choose another file."],
+};
+
+function showProblem(code, detail) {
+  const [title, body] = PROBLEMS[code] || PROBLEMS.failed;
+  showNotice(title, detail ? `${body} (${detail})` : body);
+}
+
+// options.sample: the bundled sample (starts playing at once and isn't added to the shelf).
+async function handleFile(file, { sample = false } = {}) {
   if (!file) return;
   resetPlayer();
   textPanel.replaceChildren();
+  hideNotice();
+  setStatus("");
 
   const looksLikePdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
   if (!looksLikePdf) {
-    setStatus("That file is not a PDF. Please choose a .pdf file.", true);
+    showProblem("not-pdf");
     return;
   }
 
@@ -714,41 +780,53 @@ async function handleFile(file) {
   const load = {};
   currentLoad = load;
   const isCurrent = () => currentLoad === load;
+  showLoading(`Opening “${file.name}”…`);
 
   // Big books are shown after their first pages, so listening can start while the rest is read.
   const onPage = (page, total) => {
     if (!isCurrent()) return;
-    rawBook ||= { file, key: bookKey(file, total), pageCount: total, pages: [], loading: true };
+    rawBook ||= { file, key: bookKey(file, total), pageCount: total, pages: [], loading: true, sample };
     page.reversedArabic = !page.scanned && looksReversedArabic(page.text);
     rawBook.pages.push(page);
     if (rawBook.pages.length === EARLY_PAGES && total >= EARLY_PAGES * 2) showBook().catch(console.error);
   };
+  const onProgress = (n, total) => {
+    if (!isCurrent()) return;
+    const ready = book ? " You can start listening already." : "";
+    showLoading(`Reading “${file.name}”`, `Page ${n} of ${total}.${ready}`, (n - 1) / total);
+  };
 
   try {
-    const pages = await extractPages(file, (n, total) => isCurrent() && setStatus(`Reading page ${n} of ${total}…`), onPage);
+    const pages = await extractPages(file, onProgress, onPage);
     if (!isCurrent()) return;
-    rawBook ||= { file, key: bookKey(file, 0), pageCount: 0, pages: [] }; // a PDF with no pages
+    rawBook ||= { file, key: bookKey(file, 0), pageCount: 0, pages: [], sample }; // a PDF with no pages
     rawBook.loading = false;
     applySavedOcr();
-    setStatus("Preparing the text…");
+    showLoading("Preparing the text…", "", 1);
     if (!(await showBook())) return; // another PDF was opened meanwhile
+    hideLoading();
     player.wake(); // a player waiting at the end of the early pages can finish now
-    restorePosition();
+    if (sample) {
+      book && (book.positionPending = false);
+      player.play(0);
+    } else {
+      restorePosition();
+    }
     const offered = offerOcr();
     const pageCount = `${pages.length} page${pages.length === 1 ? "" : "s"}`;
     const wantedBook = wanted && wanted !== accountKey(rawBook.key) ? getShelf().find((b) => b.key === wanted) : null;
     if (wantedBook && bookSentences.length > 0) {
-      setStatus(`This isn't the same file as “${wantedBook.title}” on your shelf (it has a different size or page count), so it starts fresh. Your place in that book is still saved.`);
+      showNotice("This is a different file", `It isn't the same file as “${wantedBook.title}” on your shelf (the contents differ), so it starts from the beginning. Your place in that book is still saved.`, { info: true });
     } else if (bookSentences.length > 0) {
-      setStatus(`Done. ${pageCount}, ${bookSentences.length} sentences from "${file.name}".`);
-    } else if (offered) {
-      setStatus(`Done. ${pageCount} from "${file.name}", but no text was found.`);
-    } else {
-      setStatus("No readable text was found. This PDF may be a scanned document.", true);
+      setStatus(`${pageCount}, ${bookSentences.length} sentences from “${file.name}”.`);
+    } else if (!offered) {
+      showProblem("empty");
     }
   } catch (err) {
+    if (!isCurrent()) return;
+    hideLoading();
     console.error(err);
-    setStatus(err instanceof PdfError ? err.message : "Something went wrong while reading the PDF.", true);
+    showProblem(err instanceof PdfError ? err.code : "failed");
   }
 }
 
@@ -758,16 +836,68 @@ fileInput.addEventListener("change", () => {
   fileInput.blur(); // so Space controls playback instead of reopening the file dialog
 });
 
-dropZone.addEventListener("dragover", (event) => {
-  event.preventDefault();
+// The whole window takes a dropped PDF; the drop zone shows "Let go to open it".
+let dragDepth = 0;
+const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+document.addEventListener("dragenter", (event) => {
+  if (!hasFiles(event)) return;
+  dragDepth++;
   dropZone.classList.add("dragover");
 });
-dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
-dropZone.addEventListener("drop", (event) => {
+document.addEventListener("dragover", (event) => {
+  if (hasFiles(event)) event.preventDefault();
+});
+document.addEventListener("dragleave", () => {
+  if (--dragDepth <= 0) {
+    dragDepth = 0;
+    dropZone.classList.remove("dragover");
+  }
+});
+document.addEventListener("drop", (event) => {
+  if (!hasFiles(event)) return;
   event.preventDefault();
+  dragDepth = 0;
   dropZone.classList.remove("dragover");
   handleFile(event.dataTransfer.files[0]);
 });
+
+// ---------- The sample ----------
+// Fetched on the first sign of interest, so a click starts playing almost at once.
+
+const SAMPLE_URL = "samples/sample.pdf";
+let samplePromise = null;
+const fetchSample = () =>
+  (samplePromise ||= fetch(SAMPLE_URL)
+    .then((r) => {
+      if (!r.ok) throw new Error(`sample: ${r.status}`);
+      return r.blob();
+    })
+    .catch((err) => {
+      samplePromise = null;
+      throw err;
+    }));
+
+async function playSample() {
+  // Inside the click: unlock audio and start connecting to the voice while the PDF loads.
+  for (const engine of [browserSpeech, kokoro]) engine?.unlock?.();
+  if (naturalVoiceOn) kokoro?.load().catch(() => {});
+  showLoading("Opening the sample…");
+  try {
+    const blob = await fetchSample();
+    await handleFile(new File([blob], "ReadAloud sample.pdf", { type: "application/pdf" }), { sample: true });
+  } catch (err) {
+    console.error(err);
+    hideLoading();
+    showProblem("failed", "the sample couldn't be downloaded");
+  }
+}
+
+for (const id of ["sample-btn", "sample-btn-compact", "notice-sample"]) {
+  const button = document.getElementById(id);
+  button.addEventListener("click", playSample);
+  button.addEventListener("pointerenter", () => fetchSample().catch(() => {}), { once: true });
+  button.addEventListener("focus", () => fetchSample().catch(() => {}), { once: true });
+}
 
 // ---------- Accounts and the shelf ----------
 
@@ -878,7 +1008,8 @@ onAccountChange(({ user, available, shelf }) => {
     userName.textContent = user.name;
     userAvatar.textContent = (user.name || user.email).trim().charAt(0);
   }
-  shelfSection.hidden = !user || shelf.length === 0;
+  shelfSection.hidden = !user;
+  document.getElementById("shelf-empty").hidden = shelf.length > 0;
   if (user) renderShelf(shelf);
 });
 
@@ -1075,3 +1206,85 @@ new ResizeObserver(([entry]) => {
   const height = entry.borderBoxSize?.[0]?.blockSize ?? controlsBar.offsetHeight;
   document.documentElement.style.setProperty("--player-h", `${Math.ceil(height)}px`);
 }).observe(controlsBar);
+
+// ---------- Text size ----------
+
+const TEXT_SIZES = [0.85, 0.92, 1, 1.1, 1.22, 1.36, 1.5];
+const textSmaller = document.getElementById("text-smaller");
+const textLarger = document.getElementById("text-larger");
+const textSizeValue = document.getElementById("text-size-value");
+let textSizeStep = TEXT_SIZES.indexOf(loadSettings().textSize ?? 1);
+if (textSizeStep < 0) textSizeStep = 2;
+
+function applyTextSize() {
+  const scale = TEXT_SIZES[textSizeStep];
+  document.documentElement.style.setProperty("--read-size", `${(1.2 * scale).toFixed(3)}rem`);
+  textSizeValue.textContent = `${Math.round(scale * 100)}%`;
+  textSmaller.disabled = textSizeStep === 0;
+  textLarger.disabled = textSizeStep === TEXT_SIZES.length - 1;
+}
+function changeTextSize(delta) {
+  textSizeStep = Math.min(Math.max(textSizeStep + delta, 0), TEXT_SIZES.length - 1);
+  saveSettings({ textSize: TEXT_SIZES[textSizeStep] });
+  applyTextSize();
+  if (currentSpan && autoscrollToggle.checked) currentSpan.scrollIntoView({ block: "center" });
+}
+textSmaller.addEventListener("click", () => changeTextSize(-1));
+textLarger.addEventListener("click", () => changeTextSize(1));
+applyTextSize();
+
+// ---------- Sleep timer ----------
+
+const sleepSelect = document.getElementById("sleep-select");
+const sleepLeft = document.getElementById("sleep-left");
+
+function endSleepTimer(message) {
+  clearInterval(sleepTicker);
+  sleepTicker = null;
+  sleepDeadline = null;
+  sleepAtPageEnd = null;
+  sleepSelect.value = "0";
+  sleepLeft.textContent = "";
+  if (message) setStatus(message);
+}
+
+function tickSleep() {
+  const left = sleepDeadline - Date.now();
+  if (left <= 0) {
+    if (player.isPlaying) player.pause();
+    endSleepTimer("The sleep timer paused reading. Sleep well.");
+    return;
+  }
+  const minutes = Math.floor(left / 60000);
+  const seconds = Math.floor((left % 60000) / 1000);
+  sleepLeft.textContent = `${minutes}:${String(seconds).padStart(2, "0")} left`;
+}
+
+sleepSelect.addEventListener("change", () => {
+  const value = sleepSelect.value;
+  endSleepTimer();
+  sleepSelect.value = value;
+  if (value === "page") {
+    sleepAtPageEnd = currentSentence()?.pageNumber ?? null;
+    sleepLeft.textContent = sleepAtPageEnd ? `Stops after page ${sleepAtPageEnd}` : "";
+  } else if (Number(value) > 0) {
+    sleepDeadline = Date.now() + Number(value) * 60000;
+    tickSleep();
+    sleepTicker = setInterval(tickSleep, 1000);
+  }
+});
+
+// ---------- Theme ----------
+
+const themeToggle = document.getElementById("theme-toggle");
+function showTheme() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  themeToggle.setAttribute("aria-pressed", String(dark));
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = dark ? "#1a1714" : "#f3ede2";
+}
+themeToggle.addEventListener("click", () => {
+  window.__setTheme?.(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  showTheme();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", showTheme);
+showTheme();
