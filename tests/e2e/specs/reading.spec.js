@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { file, openPdf } from "./helpers.js";
 
+// No smooth scrolling: a click must not land while the page is still gliding to a sentence.
+test.use({ reducedMotion: "reduce" });
+
 test("the Choose a file button opens the file picker, and the sample button doesn't", async ({ page }) => {
   await page.goto("/");
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("label.file-button")]);

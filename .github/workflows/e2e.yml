@@ -15,6 +15,9 @@ jobs:
       PORT: "8090"
       MODEL: kokoro-v1.0.int8.onnx   # the small model: faster to download, enough for tests
       BASE_URL: http://localhost:8090
+      # The sample must start within 2 s; shared CI machines running the small model are
+      # slower than a real server, so CI allows 4 s (measured 2.3-3.1 s there, ~0.9 s on a Mac).
+      SAMPLE_START_BUDGET_MS: "4000"
     steps:
       - uses: actions/checkout@v4
 
