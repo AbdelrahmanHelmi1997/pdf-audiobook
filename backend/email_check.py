@@ -2,9 +2,10 @@
 
 Two checks, without sending any email:
 1. The format: a proper local part, @, and a real-looking domain (labels, a TLD).
-2. The domain can receive mail: it has mail servers (MX records) in DNS, or at least an
-   address record, which mail servers fall back to. This catches made-up domains and
-   typos such as "gmail.con". A domain that says it takes no mail ("null MX") fails.
+2. The domain can receive mail: it has mail servers (MX records) in DNS. This catches
+   made-up domains, typos such as "gmail.con", and parked domains that only have a web
+   address (the old "mail goes to the domain's own address" fallback is not accepted:
+   real mail domains publish MX records). A "null MX" (the domain takes no mail) fails.
 
 If DNS can't be reached (no network, a timeout), the address is let through rather than
 blocking sign-ups; only a clear "this domain doesn't exist / takes no mail" rejects it.
@@ -66,21 +67,10 @@ def _lookup(domain: str) -> bool | None:
         answer = resolver.resolve(domain, "MX")
         # "Null MX" (RFC 7505): a single MX of "." means the domain accepts no mail.
         return not all(str(r.exchange) == "." for r in answer)
-    except dns.resolver.NXDOMAIN:
-        return False
-    except dns.resolver.NoAnswer:
-        pass  # no MX: mail goes to the domain's own address, if it has one
-    except (dns.exception.Timeout, dns.resolver.NoNameservers, dns.exception.DNSException):
-        return None
-    for record in ("A", "AAAA"):
-        try:
-            resolver.resolve(domain, record)
-            return True
-        except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-            continue
-        except dns.exception.DNSException:
-            return None
-    return False
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return False  # no such domain, or it has no mail servers
+    except dns.exception.DNSException:
+        return None  # timeout, no reachable name servers, ...
 
 
 def domain_accepts_mail(domain: str) -> bool:
