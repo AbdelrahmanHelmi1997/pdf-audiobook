@@ -11,7 +11,7 @@ import {
 } from "./storage.js";
 import {
   initAccount, onAccountChange, currentUser, shelfEntry, syncProgress, signIn, createAccount, signOut, forgetBook,
-  getShelf, changePassword, deleteAccount,
+  getShelf, changePassword, deleteAccount, emailTaken,
 } from "./account.js";
 import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
 
@@ -87,6 +87,8 @@ async function buildPanel(pages, sentences, pendingPages, isStale) {
   const spans = [];
 
   const buildPage = ({ pageNumber, lang }) => {
+    const pageSentences = sentencesByPage.get(pageNumber) || [];
+    if (pageSentences.length === 0 && !pendingPages.has(pageNumber)) return; // nothing to read: leave it out
     const section = document.createElement("article");
     section.className = "page";
     section.id = `page-${pageNumber}`;
@@ -101,14 +103,11 @@ async function buildPanel(pages, sentences, pendingPages, isStale) {
 
     const body = document.createElement("div");
     body.className = "page-text";
-    const pageSentences = sentencesByPage.get(pageNumber) || [];
     if (pendingPages.has(pageNumber)) {
       section.classList.add("scanned");
       body.textContent = "(scanned page: its text has not been recognized yet)";
       body.lang = "en";
       body.dir = "ltr";
-    } else if (pageSentences.length === 0) {
-      body.textContent = "(no text on this page)";
     }
     for (const sentence of pageSentences) {
       const span = createSentenceSpan(sentence, lang);
@@ -442,7 +441,8 @@ async function showBook() {
   const isStale = () => generation !== showGeneration || rawBook !== target;
 
   const sourcePages = target.pages.map((page) => (needsOcr(page) && page.scanned ? { ...page, text: "" } : page));
-  const pending = new Set(target.pages.filter((p) => needsOcr(p) && p.scanned).map((p) => p.pageNumber));
+  // Pages without text are left out; only while recognition runs do its pages keep a placeholder.
+  const pending = ocrJob ? new Set(target.pages.filter((p) => needsOcr(p) && p.scanned).map((p) => p.pageNumber)) : new Set();
   const { pages, sentences } = await processPagesInBackground(sourcePages);
   if (isStale()) return false;
   const built = await buildPanel(pages, sentences, pending, isStale);
@@ -901,6 +901,22 @@ signUpBtn.addEventListener("click", () => openAuth("sign-up"));
 document.getElementById("signed-out-sign-up").addEventListener("click", () => openAuth("sign-up"));
 document.getElementById("auth-close").addEventListener("click", () => authDialog.close());
 authForm.addEventListener("input", () => (authError.textContent = ""));
+
+const TAKEN_MESSAGE = "There is already an account with that email. Try signing in.";
+async function checkEmailFree() {
+  const email = authEmail.value.trim();
+  if (authMode !== "sign-up" || !email.includes("@")) return true;
+  try {
+    if (await emailTaken(email)) {
+      if (authMode === "sign-up" && authEmail.value.trim() === email) authError.textContent = TAKEN_MESSAGE;
+      return false;
+    }
+  } catch {
+    // can't check now: the server checks again when the account is created
+  }
+  return true;
+}
+authEmail.addEventListener("change", checkEmailFree); // when leaving the field after typing
 authSwitch.addEventListener("click", () => setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"));
 authDialog.addEventListener("click", (event) => {
   if (event.target === authDialog) authDialog.close(); // a click on the dimmed backdrop
@@ -913,6 +929,7 @@ authForm.addEventListener("submit", async (event) => {
   if (!email || !email.includes("@")) return void (authError.textContent = "Please enter your email address.");
   if (authMode === "sign-up" && password.length < 8) return void (authError.textContent = "Passwords need at least 8 characters.");
   if (!password) return void (authError.textContent = "Please enter your password.");
+  if (!(await checkEmailFree())) return;
 
   authError.textContent = "";
   authSubmit.disabled = true;
@@ -938,7 +955,7 @@ authForm.addEventListener("submit", async (event) => {
 signOutBtn.addEventListener("click", async () => {
   try {
     await signOut();
-    setStatus("Signed out. Your place is still saved in this browser.");
+    location.reload(); // start clean: no shelf, no open book from the account
   } catch (err) {
     setStatus(err.message, true);
   }
@@ -1013,7 +1030,6 @@ deleteForm.addEventListener("submit", (event) => {
   if (!confirm("Delete your account and your shelf for good? This can't be undone.")) return;
   runAction(deleteSubmit, "Deleting…", deleteMessage, async () => {
     await deleteAccount(deletePassword.value);
-    settingsDialog.close();
-    setStatus("Your account has been deleted. Places saved in this browser are still here.");
+    location.reload();
   });
 });

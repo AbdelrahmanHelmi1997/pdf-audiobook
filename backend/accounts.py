@@ -11,6 +11,7 @@ HttpOnly cookie, and only a hash of that id is stored.
 Routes (all under /api):
     POST   /auth/register   {email, password, name?}  -> creates the account, signs in
     POST   /auth/login      {email, password}
+    POST   /auth/email-taken {email}           -> {"taken": bool}, for the sign-up form
     POST   /auth/logout
     GET    /auth/me         -> {"user": the signed-in user, or null}
     POST   /auth/password   {current, new} -> changes the password, signs out other devices
@@ -213,6 +214,25 @@ def register(body: Register, response: Response):
         raise HTTPException(409, "There is already an account with that email. Try signing in.") from None
     start_session(response, cur.lastrowid)
     return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+class EmailCheck(BaseModel):
+    email: str = Field(min_length=1, max_length=254)
+
+
+MAX_EMAIL_CHECKS = 60  # per address per 15 minutes, so the list of accounts can't be scraped
+
+
+@router.post("/auth/email-taken")
+def email_taken(body: EmailCheck, request: Request):
+    key = _limit_key(request, "(email check)")
+    with _attempts_lock:
+        recent = [t for t in _attempts.get(key, []) if time.time() - t < WINDOW]
+        if len(recent) >= MAX_EMAIL_CHECKS:
+            raise HTTPException(429, "Too many checks. Wait a few minutes and try again.")
+        _attempts[key] = recent + [time.time()]
+    row = db().execute("SELECT 1 FROM users WHERE email = ?", (body.email.strip().lower(),)).fetchone()
+    return {"taken": row is not None}
 
 
 @router.post("/auth/login")
