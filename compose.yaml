@@ -30,3 +30,8 @@ services:
       KOKORO_THREADS: ${THREADS:-0}
     cpus: ${CPUS:-0}                  # 0 = no limit
     restart: unless-stopped
+    volumes:
+      - accounts:/app/data            # user accounts and reading positions (never the PDFs)
+
+volumes:
+  accounts:

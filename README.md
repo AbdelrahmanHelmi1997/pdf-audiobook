@@ -2,7 +2,7 @@
 
 Open a PDF and listen to it read aloud, like an audiobook. It works in English and Arabic, including scanned PDFs.
 
-The PDF never leaves your device: it is opened and read in your browser, with no upload and no account. The only exception is the optional natural English voice: it runs on the site's server, so English sentences are sent there to be spoken (nothing is stored).
+The PDF never leaves your device: it is opened and read in your browser, with no upload. Accounts are optional. The only exception is the optional natural English voice: it runs on the site's server, so English sentences are sent there to be spoken (nothing is stored).
 
 ## What it does
 
@@ -10,6 +10,7 @@ The PDF never leaves your device: it is opened and read in your browser, with no
 - **Controls:** play/pause, stop, previous/next sentence, a speed slider (0.5× to 2×), a voice picker, and "go to page".
 - **Keyboard:** <kbd>Space</kbd> play/pause, <kbd>←</kbd> / <kbd>→</kbd> previous/next sentence. You can also click any sentence to read from there.
 - **Remembers your place:** reopen the same PDF and it offers "Continue from page X?" with your speed and voice.
+- **Accounts (optional):** create an account with an email and password and your place in each book follows you to any device. Your shelf lists the books you've started with the page you reached; open the same file again to continue. Only the position is stored (file name, size, page count, page, speed, voice), never the PDF. From the account menu (your name at the top) you can change your password (other devices are signed out) or delete the account. Accounts live in a SQLite file in the `accounts` Docker volume; set `COOKIE_SECURE=1` on the backend if you serve the site over HTTPS.
 - **English and Arabic:** Arabic pages show right-to-left, and each language uses a matching voice. Mixed pages work too.
 - **Scanned PDFs:** if the pages are images, it offers to recognize the text (OCR). You can start listening as soon as the first page is done. Recognized text is saved, so it only happens once per book.
 - **Natural English voice** (Kokoro): a neural voice that runs on the site's server, so there is nothing to download and it works on phones too. If the server can't be reached, the app uses the browser's voice instead.

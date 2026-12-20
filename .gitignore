@@ -11,3 +11,6 @@ __pycache__/
 # Kokoro model files (downloaded at build time, too big for git)
 backend/models/
 .venv/
+
+# Local accounts database
+backend/data/

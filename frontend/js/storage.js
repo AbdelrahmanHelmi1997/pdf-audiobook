@@ -37,13 +37,50 @@ export function loadProgress(key) {
   }
 }
 
-// progress: { index, rate, voices: { [lang]: voiceName } }
+// progress: { index, page, rate, voices: { [lang]: voiceName }, naturalVoiceName }
 export function saveProgress(key, progress) {
   try {
     localStorage.setItem(key, JSON.stringify({ ...progress, savedAt: Date.now() }));
   } catch {
     // ignore: progress just won't be remembered
   }
+}
+
+// The account's name for a book: the key without the local prefix ("name|size|pageCount").
+export const accountKey = (key) => key.slice(PROGRESS_PREFIX.length);
+
+// A position in the shape the account server stores.
+export function toAccountProgress(key, progress) {
+  const parts = accountKey(key).split("|");
+  const pageCount = Number(parts.pop()) || 0;
+  parts.pop(); // size
+  return {
+    key: accountKey(key),
+    title: parts.join("|") || "Untitled",
+    pageCount,
+    page: progress.page ?? 0,
+    index: progress.index ?? 0,
+    rate: Math.min(Math.max(Number(progress.rate) || 1, 0.5), 2),
+    voices: progress.voices ?? {},
+    naturalVoiceName: progress.naturalVoiceName ?? null,
+    savedAt: progress.savedAt ?? Date.now(),
+  };
+}
+
+// Every position saved in this browser, so they can join an account on sign-in.
+export function allLocalProgress() {
+  const books = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(PROGRESS_PREFIX)) continue;
+      const progress = loadProgress(key);
+      if (progress) books.push(toAccountProgress(key, progress));
+    }
+  } catch {
+    // storage blocked: nothing to bring along
+  }
+  return books;
 }
 
 // ---------- Recognized (OCR) text, so a scanned book isn't recognized twice ----------

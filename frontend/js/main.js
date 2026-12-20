@@ -5,7 +5,14 @@ import { recognizePages } from "./ocr.js";
 import { createPlayer } from "./player.js";
 import { createBrowserSpeech } from "./browser-speech.js";
 import { createKokoroEngine, NATURAL_VOICES } from "./kokoro.js";
-import { loadSettings, saveSettings, bookKey, loadProgress, saveProgress, loadOcrText, saveOcrText } from "./storage.js";
+import {
+  loadSettings, saveSettings, bookKey, loadProgress, saveProgress, loadOcrText, saveOcrText,
+  accountKey, toAccountProgress, allLocalProgress,
+} from "./storage.js";
+import {
+  initAccount, onAccountChange, currentUser, shelfEntry, syncProgress, signIn, createAccount, signOut, forgetBook,
+  getShelf, changePassword, deleteAccount,
+} from "./account.js";
 import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
 
 const dropZone = document.getElementById("drop-zone");
@@ -44,6 +51,7 @@ const ocrStart = document.getElementById("ocr-start");
 const ocrRunning = document.getElementById("ocr-running");
 const ocrProgress = document.getElementById("ocr-progress");
 const ocrCancel = document.getElementById("ocr-cancel");
+const bookTitleEl = document.getElementById("book-title");
 
 const LANGUAGE_NAMES = { ar: "Arabic", en: "English" };
 
@@ -137,6 +145,7 @@ let chosenVoices = {}; // browser voice picked per language: { en: "Samantha" };
 let pickerLang = null; // the language the voice picker is showing voices for
 let rawBook = null; // { file, key, pages } as extracted (OCR fills in page text later)
 let ocrJob = null; // the running text recognition, if any
+let wantedKey = null; // the shelf book the user asked to continue, until they open a file
 
 // The sentence at the reading position (the last one while waiting at the end for OCR).
 const currentSentence = () => bookSentences[Math.min(player.currentIndex, bookSentences.length - 1)];
@@ -309,13 +318,24 @@ function saveBookProgress() {
   const voices = { ...chosenVoices };
   const naturalVoiceName = kokoro?.voice;
   const index = Math.min(player.currentIndex, bookSentences.length - 1);
-  saveProgress(book.key, { index, rate: player.rate, voices, naturalVoiceName });
+  const page = bookSentences[index]?.pageNumber ?? 0;
+  const progress = { index, page, rate: player.rate, voices, naturalVoiceName, savedAt: Date.now() };
+  saveProgress(book.key, progress);
+  syncProgress(toAccountProgress(book.key, progress)); // to the account, if signed in
   saveSettings({ rate: player.rate, voices, naturalVoiceName }); // defaults for the next new book
 }
 
 // Restores speed and voices, and returns the saved sentence index (0 if none).
+// The newer of this browser's saved place and the account's (another device may be ahead).
+function savedPlace(key) {
+  const local = loadProgress(key);
+  const remote = shelfEntry(accountKey(key));
+  if (!remote) return local;
+  return !local || (remote.savedAt ?? 0) > (local.savedAt ?? 0) ? remote : local;
+}
+
 function restoreSettings() {
-  const saved = loadProgress(book.key);
+  const saved = savedPlace(book.key);
   const defaults = loadSettings();
   const rate = saved?.rate ?? defaults.rate ?? 1;
   chosenVoices = { ...(saved?.voices ?? defaults.voices ?? {}) };
@@ -359,7 +379,8 @@ const player = createPlayer({
   engineFor,
   onSentenceStart: highlightSentence,
   onStateChange: (playing) => {
-    playBtn.textContent = playing ? "Pause" : "Play";
+    playBtn.classList.toggle("playing", playing);
+    playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
   },
   onFinished: () => setStatus("Finished reading."),
   onError: (code) => setStatus(ERROR_MESSAGES[code] || `Speech stopped because of an error (${code}).`, true),
@@ -453,6 +474,9 @@ async function showBook() {
   book = { key: target.key, pageCount: target.pageCount, wordsFrom: buildWordsFrom(sentences), positionPending: true };
   pageInput.max = book.pageCount;
   readerSettings.hidden = false;
+  bookTitleEl.textContent = target.file.name.replace(/\.pdf$/i, "");
+  document.body.classList.add("has-book");
+  wantedKey = null;
   restoreSettings();
   player.goTo(0);
   if (!target.loading) restorePosition();
@@ -474,6 +498,7 @@ function resetPlayer() {
   rawBook = null;
   currentLoad = null;
   ocrPanel.hidden = true;
+  bookTitleEl.textContent = "";
 }
 
 initNaturalVoiceSetting();
@@ -676,6 +701,7 @@ async function handleFile(file) {
     return;
   }
 
+  const wanted = wantedKey; // a shelf book the user meant to open, if any
   const load = {};
   currentLoad = load;
   const isCurrent = () => currentLoad === load;
@@ -701,7 +727,10 @@ async function handleFile(file) {
     restorePosition();
     const offered = offerOcr();
     const pageCount = `${pages.length} page${pages.length === 1 ? "" : "s"}`;
-    if (bookSentences.length > 0) {
+    const wantedBook = wanted && wanted !== accountKey(rawBook.key) ? getShelf().find((b) => b.key === wanted) : null;
+    if (wantedBook && bookSentences.length > 0) {
+      setStatus(`This isn't the same file as “${wantedBook.title}” on your shelf (it has a different size or page count), so it starts fresh. Your place in that book is still saved.`);
+    } else if (bookSentences.length > 0) {
       setStatus(`Done. ${pageCount}, ${bookSentences.length} sentences from "${file.name}".`);
     } else if (offered) {
       setStatus(`Done. ${pageCount} from "${file.name}", but no text was found.`);
@@ -729,4 +758,262 @@ dropZone.addEventListener("drop", (event) => {
   event.preventDefault();
   dropZone.classList.remove("dragover");
   handleFile(event.dataTransfer.files[0]);
+});
+
+// ---------- Accounts and the shelf ----------
+
+const accountArea = document.getElementById("account-area");
+const signInBtn = document.getElementById("sign-in-btn");
+const signUpBtn = document.getElementById("sign-up-btn");
+const userMenu = document.getElementById("user-menu");
+const userAvatar = document.getElementById("user-avatar");
+const userName = document.getElementById("user-name");
+const signOutBtn = document.getElementById("sign-out-btn");
+const shelfSection = document.getElementById("shelf");
+const shelfList = document.getElementById("shelf-list");
+const signedOutNote = document.getElementById("signed-out-note");
+const authDialog = document.getElementById("auth-dialog");
+const authForm = document.getElementById("auth-form");
+const authTitle = document.getElementById("auth-title");
+const authSub = document.getElementById("auth-sub");
+const authNameField = document.getElementById("auth-name-field");
+const authName = document.getElementById("auth-name");
+const authEmail = document.getElementById("auth-email");
+const authPassword = document.getElementById("auth-password");
+const authPasswordHint = document.getElementById("auth-password-hint");
+const authError = document.getElementById("auth-error");
+const authSubmit = document.getElementById("auth-submit");
+const authSwitch = document.getElementById("auth-switch");
+const authSwitchText = document.getElementById("auth-switch-text");
+
+let authMode = "sign-in"; // or "sign-up"
+
+// Book spines get a colour from their title, so each book keeps its own.
+const SPINES = ["#b4532a", "#5f7a5b", "#3f5c7a", "#8a5a83", "#a7802f", "#6b4a3a", "#2f6b6b", "#9a3b3b"];
+function spineColour(title) {
+  let h = 0;
+  for (const ch of title) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return SPINES[h % SPINES.length];
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+function whenRead(ms) {
+  const days = Math.floor((Date.now() - ms) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return dateFormat.format(ms);
+}
+
+function renderShelf(books) {
+  shelfList.replaceChildren();
+  for (const b of books) {
+    const item = document.createElement("li");
+    item.className = "book";
+    item.classList.toggle("wanted", b.key === wantedKey);
+    const title = b.title.replace(/\.pdf$/i, "");
+
+    const spine = document.createElement("span");
+    spine.className = "spine";
+    spine.style.setProperty("--spine", spineColour(title));
+    spine.setAttribute("aria-hidden", "true");
+
+    const main = document.createElement("div");
+    main.className = "book-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "book-open";
+    open.textContent = title;
+    open.title = `Open “${b.title}” again to continue`;
+    open.addEventListener("click", () => {
+      wantedKey = b.key;
+      renderShelf(books);
+      setStatus(`Choose “${b.title}” from your files to continue${b.page ? ` from page ${b.page}` : ""}.`);
+      fileInput.click();
+    });
+    const meta = document.createElement("p");
+    meta.className = "book-meta";
+    const where = b.page ? `Page ${b.page} of ${b.pageCount}` : "Just started";
+    meta.textContent = `${where} · ${whenRead(b.savedAt)}`;
+    const bar = document.createElement("div");
+    bar.className = "book-bar";
+    const fill = document.createElement("span");
+    fill.style.width = `${b.pageCount ? Math.min(100, Math.round((b.page / b.pageCount) * 100)) : 0}%`;
+    bar.append(fill);
+    main.append(open, meta, bar);
+
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "book-forget";
+    forget.textContent = "Remove";
+    forget.setAttribute("aria-label", `Remove “${title}” from your shelf`);
+    forget.addEventListener("click", async () => {
+      try {
+        await forgetBook(b.key);
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    });
+
+    item.append(spine, main, forget);
+    shelfList.append(item);
+  }
+}
+
+onAccountChange(({ user, available, shelf }) => {
+  accountArea.hidden = !available;
+  signInBtn.hidden = signUpBtn.hidden = Boolean(user);
+  userMenu.hidden = !user;
+  signedOutNote.hidden = !available || Boolean(user);
+  if (user) {
+    userName.textContent = user.name;
+    userAvatar.textContent = (user.name || user.email).trim().charAt(0);
+  }
+  shelfSection.hidden = !user || shelf.length === 0;
+  if (user) renderShelf(shelf);
+});
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const signUp = mode === "sign-up";
+  authTitle.textContent = signUp ? "Make yourself at home" : "Welcome back";
+  authSub.textContent = signUp
+    ? "One account, and your place in every book follows you around."
+    : "Sign in to find your place in every book.";
+  authNameField.hidden = !signUp;
+  authPassword.autocomplete = signUp ? "new-password" : "current-password";
+  authPasswordHint.hidden = !signUp;
+  authSubmit.textContent = signUp ? "Create account" : "Sign in";
+  authSwitchText.textContent = signUp ? "Already have one?" : "New here?";
+  authSwitch.textContent = signUp ? "Sign in instead" : "Create an account";
+  authError.textContent = "";
+}
+
+function openAuth(mode) {
+  setAuthMode(mode);
+  authPassword.value = "";
+  authDialog.showModal();
+  (mode === "sign-up" ? authName : authEmail).focus();
+}
+
+signInBtn.addEventListener("click", () => openAuth("sign-in"));
+signUpBtn.addEventListener("click", () => openAuth("sign-up"));
+document.getElementById("signed-out-sign-up").addEventListener("click", () => openAuth("sign-up"));
+document.getElementById("auth-close").addEventListener("click", () => authDialog.close());
+authForm.addEventListener("input", () => (authError.textContent = ""));
+authSwitch.addEventListener("click", () => setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"));
+authDialog.addEventListener("click", (event) => {
+  if (event.target === authDialog) authDialog.close(); // a click on the dimmed backdrop
+});
+
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
+  if (!email || !email.includes("@")) return void (authError.textContent = "Please enter your email address.");
+  if (authMode === "sign-up" && password.length < 8) return void (authError.textContent = "Passwords need at least 8 characters.");
+  if (!password) return void (authError.textContent = "Please enter your password.");
+
+  authError.textContent = "";
+  authSubmit.disabled = true;
+  const label = authSubmit.textContent;
+  authSubmit.textContent = authMode === "sign-up" ? "Creating your account…" : "Signing in…";
+  try {
+    const local = allLocalProgress(); // places saved in this browser join the account
+    if (authMode === "sign-up") await createAccount(authName.value.trim(), email, password, local);
+    else await signIn(email, password, local);
+    authDialog.close();
+    authForm.reset();
+    const who = currentUser();
+    setStatus(authMode === "sign-up" ? `Welcome, ${who.name}. Your place in each book is now saved to your account.` : `Signed in as ${who.name}.`);
+    saveBookProgress(); // the open book, if any, joins the shelf right away
+  } catch (err) {
+    authError.textContent = err.message;
+  } finally {
+    authSubmit.disabled = false;
+    authSubmit.textContent = label;
+  }
+});
+
+signOutBtn.addEventListener("click", async () => {
+  try {
+    await signOut();
+    setStatus("Signed out. Your place is still saved in this browser.");
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+});
+
+initAccount();
+
+// ---------- Account settings: change password, delete account ----------
+
+const settingsDialog = document.getElementById("settings-dialog");
+const passwordForm = document.getElementById("password-form");
+const pwCurrent = document.getElementById("pw-current");
+const pwNew = document.getElementById("pw-new");
+const pwMessage = document.getElementById("pw-message");
+const pwSubmit = document.getElementById("pw-submit");
+const deleteForm = document.getElementById("delete-form");
+const deletePassword = document.getElementById("delete-password");
+const deleteMessage = document.getElementById("delete-message");
+const deleteSubmit = document.getElementById("delete-submit");
+
+function showMessage(el, text, ok = false) {
+  el.textContent = text;
+  el.classList.toggle("ok", ok);
+}
+
+document.getElementById("account-btn").addEventListener("click", () => {
+  const who = currentUser();
+  if (!who) return;
+  document.getElementById("settings-email").textContent = `Signed in as ${who.email}`;
+  passwordForm.reset();
+  deleteForm.reset();
+  showMessage(pwMessage, "");
+  showMessage(deleteMessage, "");
+  settingsDialog.showModal();
+});
+document.getElementById("settings-close").addEventListener("click", () => settingsDialog.close());
+settingsDialog.addEventListener("click", (event) => {
+  if (event.target === settingsDialog) settingsDialog.close();
+});
+passwordForm.addEventListener("input", () => showMessage(pwMessage, ""));
+deleteForm.addEventListener("input", () => showMessage(deleteMessage, ""));
+
+// Runs a dialog action with its button showing progress, and its errors shown under the form.
+async function runAction(button, busyLabel, messageEl, action) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = busyLabel;
+  try {
+    await action();
+  } catch (err) {
+    showMessage(messageEl, err.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+passwordForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!pwCurrent.value) return showMessage(pwMessage, "Please enter your current password.");
+  if (pwNew.value.length < 8) return showMessage(pwMessage, "Passwords need at least 8 characters.");
+  runAction(pwSubmit, "Changing…", pwMessage, async () => {
+    await changePassword(pwCurrent.value, pwNew.value);
+    passwordForm.reset();
+    showMessage(pwMessage, "Password changed. Other devices will ask you to sign in again.", true);
+  });
+});
+
+deleteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!deletePassword.value) return showMessage(deleteMessage, "Please enter your password to confirm.");
+  if (!confirm("Delete your account and your shelf for good? This can't be undone.")) return;
+  runAction(deleteSubmit, "Deleting…", deleteMessage, async () => {
+    await deleteAccount(deletePassword.value);
+    settingsDialog.close();
+    setStatus("Your account has been deleted. Places saved in this browser are still here.");
+  });
 });

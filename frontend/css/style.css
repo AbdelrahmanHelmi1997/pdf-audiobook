@@ -1,34 +1,58 @@
-/* ---------- Colours (light, then dark from the system setting) ---------- */
+/* ---------- Colours: paper and ink (light), lamp-lit study (dark) ---------- */
 
 :root {
   color-scheme: light;
-  --bg: #fafafa;
-  --surface: #ffffff;
-  --fg: #1c1c1e;
-  --muted: #5f5f66;
-  --border: #d0d0d5;
-  --accent: #2f62d8;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(47, 98, 216, 0.1);
-  --error: #b3261e;
-  --highlight: rgba(255, 196, 0, 0.45);
-  --focus: #1c1c1e;
+  --paper: #f3ede2;
+  --paper-deep: #ebe3d4;
+  --card: #fbf8f2;
+  --ink: #2b2520;
+  --ink-soft: #5d5248;
+  --muted: #877a6c;
+  --rule: #ddd2c1;
+  --rule-strong: #c9bba6;
+  --accent: #b4532a;        /* terracotta */
+  --accent-deep: #8f3f1d;
+  --accent-ink: #fff8f1;
+  --accent-wash: rgba(180, 83, 42, 0.09);
+  --sage: #5f7a5b;
+  --error: #a3341c;
+  --marker: rgba(246, 205, 84, 0.62);
+  --marker-edge: rgba(236, 186, 48, 0.75);
+  --bar: #2b2520;
+  --bar-ink: #f3ede2;
+  --bar-muted: #b8ab9b;
+  --shadow: 0 1px 2px rgba(60, 40, 20, 0.06), 0 8px 24px -12px rgba(60, 40, 20, 0.18);
+  --focus: #2b2520;
+
+  --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-read: "Literata", "Iowan Old Style", Georgia, serif;
+  --font-ui: "Instrument Sans", "Avenir Next", "Segoe UI", system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #161618;
-    --surface: #212124;
-    --fg: #ececf0;
-    --muted: #a3a3ab;
-    --border: #3d3d43;
-    --accent: #6d9bff;
-    --accent-fg: #0b1430;
-    --accent-soft: rgba(109, 155, 255, 0.16);
-    --error: #ff8a80;
-    --highlight: rgba(255, 196, 0, 0.3);
-    --focus: #ffffff;
+    --paper: #1a1714;
+    --paper-deep: #221e1a;
+    --card: #24201b;
+    --ink: #ece3d4;
+    --ink-soft: #c9bdab;
+    --muted: #978a7a;
+    --rule: #3a332c;
+    --rule-strong: #4c4339;
+    --accent: #e08a5c;
+    --accent-deep: #f0a47a;
+    --accent-ink: #1e130c;
+    --accent-wash: rgba(224, 138, 92, 0.12);
+    --sage: #9bb595;
+    --error: #ff9b84;
+    --marker: rgba(230, 180, 60, 0.3);
+    --marker-edge: rgba(230, 180, 60, 0.45);
+    --bar: #2a251f;
+    --bar-ink: #ece3d4;
+    --bar-muted: #8f8374;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
+    --focus: #ece3d4;
   }
 }
 
@@ -37,163 +61,438 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
+html { -webkit-text-size-adjust: 100%; }
+
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  background: var(--bg);
-  color: var(--fg);
-  line-height: 1.6;
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  background-color: var(--paper);
+  /* a faint paper grain, so the page doesn't feel like a flat screen */
+  background-image: radial-gradient(rgba(120, 90, 60, 0.05) 1px, transparent 1px);
+  background-size: 3px 3px;
+  color: var(--ink);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Arabic reads better in a font made for it, a little larger. */
-:lang(ar) { font-family: "Geeza Pro", "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, sans-serif; }
+:lang(ar) { font-family: "Geeza Pro", "Noto Naskh Arabic", "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; }
 
-header, main {
-  max-width: 800px;
+.masthead, main {
+  max-width: 46rem;
   margin: 0 auto;
-  padding-inline: 1rem;
+  padding-inline: 1.25rem;
 }
 
-header { padding-block: 1rem 0.25rem; }
-h1 { margin: 0; font-size: 1.5rem; }
-.tagline { margin: 0.25rem 0 0; color: var(--muted); }
-
-main { padding-block: 0.5rem 9rem; } /* room for the fixed controls bar */
+main { padding-block: 0 11rem; } /* room for the fixed controls bar */
 
 button, input, select { font: inherit; color: inherit; }
 
-button {
-  min-height: 2.75rem;
-  padding: 0 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--fg);
-  cursor: pointer;
-}
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: 0.45; cursor: not-allowed; }
-button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-  font-weight: 600;
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+
+.hint { color: var(--muted); font-size: 0.88rem; }
+
+/* ---------- Masthead ---------- */
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 1.1rem;
+  border-bottom: 1px solid var(--rule);
 }
 
-select, input[type="number"] {
-  min-height: 2.75rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
-input[type="range"] { accent-color: var(--accent); }
-
-/* Always-visible keyboard focus. */
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-
-.check {
+.wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  min-height: 2.75rem; /* easy to tap */
+  gap: 0.55rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.wordmark em { font-style: italic; font-weight: 400; color: var(--accent); }
+.wordmark-mark { width: 1.7rem; height: 1.7rem; fill: var(--accent); }
+
+.account-area { display: flex; align-items: center; gap: 0.75rem; }
+
+.link-button, .inline-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+.link-button:hover, .inline-link:hover { text-decoration-color: var(--accent); color: var(--accent-deep); }
+.link-button { min-height: 2.5rem; }
+
+.pill {
+  min-height: 2.4rem;
+  padding: 0 1rem;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
   cursor: pointer;
 }
+.pill:hover { background: var(--ink); color: var(--paper); }
 
-.hint { color: var(--muted); font-size: 0.9rem; }
+.user-menu { display: flex; align-items: center; gap: 0.6rem; }
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--sage);
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+}
+.user-name { font-weight: 500; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Intro ---------- */
+
+.intro { padding-block: 3rem 1.75rem; }
+
+.eyebrow {
+  margin: 0 0 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.3rem, 6.5vw, 3.6rem);
+  font-weight: 500;
+  font-variation-settings: "opsz" 144;
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+}
+h1 .soft { font-style: italic; font-weight: 400; color: var(--ink-soft); }
+
+.lede {
+  max-width: 34rem;
+  margin: 1.25rem 0 0;
+  font-family: var(--font-read);
+  font-size: 1.12rem;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
 
 /* ---------- File picker ---------- */
 
 #drop-zone {
-  border: 2px dashed var(--border);
-  border-radius: 12px;
-  padding: 1.5rem 1rem;
+  position: relative;
+  border: 1.5px dashed var(--rule-strong);
+  border-radius: 4px 18px 4px 18px; /* a dog-eared, hand-cut card */
+  padding: 2.25rem 1rem;
   text-align: center;
-  background: var(--surface);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
 }
-#drop-zone p { margin: 0 0 0.75rem; }
-#drop-zone.dragover { border-color: var(--accent); background: var(--accent-soft); }
+#drop-zone.dragover { border-color: var(--accent); background: var(--accent-wash); transform: rotate(-0.4deg); }
+
+.drop-icon {
+  width: 2.6rem;
+  height: 2.6rem;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.drop-title { margin: 0.5rem 0 0; font-family: var(--font-display); font-size: 1.35rem; font-weight: 500; }
+.drop-sub { margin: 0.1rem 0 0.75rem; color: var(--muted); font-style: italic; font-family: var(--font-read); }
+.drop-compact { display: none; margin: 0; }
 
 #file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
-.file-button {
+.file-button, button.primary {
   display: inline-flex;
   align-items: center;
-  min-height: 2.75rem;
-  padding: 0 1.25rem;
+  justify-content: center;
+  min-height: 2.9rem;
+  padding: 0 1.4rem;
+  border: 0;
+  border-radius: 999px;
   background: var(--accent);
-  color: var(--accent-fg);
-  border-radius: 8px;
+  color: var(--accent-ink);
   font-weight: 600;
   cursor: pointer;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+  transition: background-color 0.15s, transform 0.1s;
 }
-#file-input:focus-visible + .file-button { outline: 3px solid var(--focus); outline-offset: 2px; }
+.file-button:hover, button.primary:hover:not(:disabled) { background: var(--accent-deep); }
+.file-button:active, button.primary:active { transform: translateY(1px); }
+#file-input:focus-visible + .file-button { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+/* Once a book is open the picker shrinks to a single line. */
+body.has-book .intro, body.has-book .shelf, body.has-book .signed-out-note { display: none !important; }
+body.has-book #drop-zone {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-align: start;
+  margin-top: 1.25rem;
+}
+body.has-book .drop-inner { display: none; }
+body.has-book .drop-compact { display: block; color: var(--muted); font-size: 0.92rem; }
+body.has-book #drop-zone.dragover { outline: 2px dashed var(--accent); outline-offset: 8px; }
+
+/* ---------- Shelf (signed-in users' books) ---------- */
+
+.shelf { margin-top: 2.75rem; }
+.shelf-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; border-bottom: 2px solid var(--ink); padding-bottom: 0.5rem; }
+.shelf-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; font-weight: 500; letter-spacing: -0.01em; }
+.shelf-head .hint { margin: 0; }
+
+.shelf-list { list-style: none; margin: 0; padding: 0; }
+
+.book {
+  display: grid;
+  grid-template-columns: 2.4rem 1fr auto;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.spine {
+  width: 2.4rem;
+  height: 3.2rem;
+  border-radius: 2px 5px 5px 2px;
+  background: var(--spine, var(--accent));
+  box-shadow: inset 3px 0 0 rgba(0, 0, 0, 0.18), inset -1px 0 0 rgba(255, 255, 255, 0.15);
+  position: relative;
+}
+.spine::after { content: ""; position: absolute; left: 0.55rem; right: 0.4rem; top: 0.7rem; height: 2px; background: rgba(255, 255, 255, 0.45); box-shadow: 0 5px 0 rgba(255, 255, 255, 0.3); }
+
+.book-main { min-width: 0; }
+.book-open {
+  display: block;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  font-family: var(--font-read);
+  font-size: 1.08rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-open:hover { color: var(--accent-deep); text-decoration: underline; text-underline-offset: 0.2em; }
+.book-meta { margin: 0.15rem 0 0.45rem; font-size: 0.86rem; color: var(--muted); }
+.book-bar { height: 3px; border-radius: 3px; background: var(--rule); overflow: hidden; max-width: 18rem; }
+.book-bar span { display: block; height: 100%; background: var(--sage); border-radius: inherit; }
+
+.book-forget {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+  min-height: 2.5rem;
+  padding: 0 0.25rem;
+}
+.book-forget:hover { color: var(--error); text-decoration: underline; }
+
+.book.wanted { background: linear-gradient(90deg, var(--accent-wash), transparent 70%); }
+
+.signed-out-note {
+  margin: 2rem 0 0;
+  padding-left: 1rem;
+  border-left: 3px solid var(--sage);
+  font-family: var(--font-read);
+  color: var(--ink-soft);
+  font-size: 0.98rem;
+}
+.signed-out-note .inline-link { font-family: var(--font-ui); }
 
 /* ---------- Messages ---------- */
 
-#status { min-height: 1.6em; margin: 0.75rem 0 0; color: var(--muted); }
-#status.error, #voice-note, .support-note, #support-note { color: var(--error); font-weight: 600; }
-#engine-status { margin: 0; min-height: 1.6em; color: var(--muted); }
+#status { min-height: 1.5em; margin: 1rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+#status.error, #voice-note, .support-note, #support-note { color: var(--error); font-weight: 500; }
+#engine-status { margin: 0; min-height: 1.5em; color: var(--muted); font-size: 0.88rem; }
 #support-note, #voice-note { margin: 0.5rem 0; }
 
-/* ---------- Panels: OCR offer, continue prompt, reader settings ---------- */
+/* ---------- Form bits ---------- */
+
+button {
+  min-height: 2.6rem;
+  padding: 0 1rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--ink-soft); }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+select, input[type="number"], input[type="text"], input[type="email"], input[type="password"] {
+  min-height: 2.6rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: var(--card);
+}
+select:focus, input:focus { border-color: var(--accent); }
+
+input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--accent); }
+input[type="range"] { accent-color: var(--accent); }
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.6rem;
+  cursor: pointer;
+}
+
+/* The natural-voice setting as a small sliding switch. */
+.toggle input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 2.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  background: var(--rule-strong);
+  position: relative;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.toggle input::after {
+  content: "";
+  position: absolute;
+  top: 0.18rem;
+  left: 0.18rem;
+  width: 1.04rem;
+  height: 1.04rem;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+.toggle input:checked { background: var(--sage); }
+.toggle input:checked::after { transform: translateX(1rem); }
+#natural-voice-setting { margin-top: 0.75rem; font-size: 0.95rem; }
+
+/* ---------- Panels ---------- */
 
 .panel {
-  margin: 0.75rem 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
+  margin: 1rem 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--card);
 }
-.panel p { margin: 0 0 0.5rem; }
+.panel p { margin: 0 0 0.6rem; }
 
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 0.5rem 0.85rem;
 }
 
-#resume-prompt { border-color: var(--accent); background: var(--accent-soft); }
-#resume-prompt p { font-weight: 600; }
+/* "Continue from page X?" looks like a note tucked into the book. */
+.panel.note {
+  border: 0;
+  border-left: 4px solid var(--accent);
+  border-radius: 4px 14px 14px 4px;
+  background: var(--accent-wash);
+}
+#resume-prompt p { font-family: var(--font-display); font-size: 1.2rem; font-weight: 500; }
 
-#reader-settings { display: grid; gap: 0.25rem; }
-.setting-name { font-weight: 600; min-width: 5.5rem; }
-#speed-input { flex: 1 1 10rem; max-width: 20rem; min-height: 2.75rem; }
-#speed-value { min-width: 3rem; font-variant-numeric: tabular-nums; }
+.settings { display: grid; gap: 0.35rem; }
+.setting-name {
+  min-width: 4.5rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#speed-input { flex: 1 1 10rem; max-width: 20rem; min-height: 2.6rem; }
+#speed-value { min-width: 3rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 #voice-select { flex: 1 1 12rem; max-width: 26rem; min-width: 0; }
-#page-input { width: 5.5rem; }
+#page-input { width: 5rem; }
 #page-form { display: contents; }
 
-#ocr-progress { flex: 1 1 12rem; height: 0.8rem; accent-color: var(--accent); }
+#ocr-progress { flex: 1 1 12rem; height: 0.6rem; accent-color: var(--accent); }
 
 /* ---------- Book text ---------- */
 
+#text-panel { margin-top: 1.5rem; }
+
 /* Off-screen pages skip layout and painting, which keeps 300+ page books fast. */
 .page {
-  margin: 1.5rem 0;
+  margin: 0 0 2.5rem;
   content-visibility: auto;
   contain-intrinsic-size: auto 600px;
 }
 
 .page-label {
-  display: block;
-  margin: 0 0 0.5rem;
-  font-size: 0.8rem;
-  font-weight: normal;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  font-style: italic;
+  font-weight: 400;
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
 }
+.page-label::before, .page-label::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
 
-.page-text { font-size: 1.15rem; line-height: 1.9; }
-.page-text:lang(ar) { font-size: 1.3rem; }
+.page-text {
+  font-family: var(--font-read);
+  font-size: 1.2rem;
+  line-height: 1.85;
+  font-variation-settings: "opsz" 18;
+  hanging-punctuation: first;
+}
+.page-text:lang(ar) { font-family: "Geeza Pro", "Noto Naskh Arabic", "Segoe UI", Tahoma, sans-serif; font-size: 1.32rem; }
 .page.scanned .page-text { color: var(--muted); font-style: italic; }
 
-.sentence { border-radius: 3px; unicode-bidi: isolate; cursor: pointer; }
-.sentence:hover { background: var(--accent-soft); }
-.sentence.current, .sentence.current:hover { background: var(--highlight); }
+.sentence {
+  border-radius: 2px;
+  unicode-bidi: isolate;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background-color 0.2s;
+}
+.sentence:hover { background: var(--accent-wash); }
+/* The sentence being read gets a highlighter-pen stroke, slightly uneven like a real one. */
+.sentence.current, .sentence.current:hover {
+  background: linear-gradient(176deg, transparent 6%, var(--marker) 12%, var(--marker) 88%, var(--marker-edge) 92%, transparent 97%);
+  padding: 0.05em 0.1em;
+  margin: 0 -0.1em;
+}
 
 /* A sentence in the opposite direction of its page gets its own line; wrapped inline
    it would interleave its words with the neighbouring sentences. */
@@ -203,46 +502,170 @@ input[type="range"] { accent-color: var(--accent); }
 
 #controls {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
-  background: var(--bg);
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
+  left: 50%;
+  bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(44rem, calc(100% - 1.5rem));
+  padding: 0.65rem 0.9rem 0.75rem;
+  border-radius: 22px;
+  background: var(--bar);
+  color: var(--bar-ink);
+  box-shadow: 0 16px 40px -12px rgba(30, 20, 10, 0.5);
 }
 
-#controls button { flex: 1; max-width: 10rem; min-height: 3rem; }
+.controls-inner { display: flex; align-items: center; gap: 0.75rem 1rem; }
 
 #position {
-  flex: 1 1 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
-  min-height: 1.3em;
+  font-size: 0.84rem;
+  color: var(--bar-muted);
   font-variant-numeric: tabular-nums;
+  line-height: 1.35;
 }
+#book-title {
+  display: block;
+  color: var(--bar-ink);
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#book-title:empty::before { content: "Nothing playing yet"; color: var(--bar-muted); font-style: italic; font-weight: 400; }
 #time-left:not(:empty)::before { content: " · "; }
+
+.buttons { display: flex; align-items: center; gap: 0.35rem; flex: none; }
+
+.icon-btn, .play-btn {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--bar-ink);
+}
+.icon-btn { width: 2.75rem; height: 2.75rem; }
+.icon-btn.small { width: 2.4rem; height: 2.4rem; opacity: 0.75; }
+.icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.icon-btn svg { width: 1.2rem; height: 1.2rem; fill: currentColor; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.icon-btn.small svg { width: 1rem; height: 1rem; }
+
+.play-btn {
+  width: 3.4rem;
+  height: 3.4rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.18);
+}
+.play-btn:hover:not(:disabled) { background: var(--accent-deep); }
+.play-btn svg { width: 1.45rem; height: 1.45rem; fill: currentColor; }
+.play-btn .i-pause, .play-btn.playing .i-play { display: none; }
+.play-btn.playing .i-pause { display: block; }
+#controls button:disabled { opacity: 0.35; }
+#controls :focus-visible { outline-color: var(--bar-ink); }
+
+/* ---------- Sign-in dialog ---------- */
+
+.auth-dialog {
+  width: min(26rem, calc(100% - 2rem));
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px -20px rgba(30, 20, 10, 0.55);
+}
+.auth-dialog::backdrop { background: rgba(35, 25, 15, 0.45); backdrop-filter: blur(3px); }
+#auth-form { position: relative; display: grid; gap: 0.9rem; padding: 2rem 1.75rem 1.5rem; }
+.auth-dialog h2 { margin: 0; font-family: var(--font-display); font-size: 1.9rem; font-weight: 500; letter-spacing: -0.02em; }
+.auth-sub { margin: -0.5rem 0 0.25rem; color: var(--ink-soft); font-family: var(--font-read); }
+
+.dialog-close {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  width: 2.4rem;
+  min-height: 2.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--muted);
+}
+.dialog-close:hover { color: var(--ink); }
+
+.field { display: grid; gap: 0.3rem; font-size: 0.9rem; font-weight: 500; }
+.field input { width: 100%; font-weight: 400; font-size: 1rem; }
+.field .hint { font-weight: 400; font-size: 0.8rem; }
+
+.auth-error { margin: 0; min-height: 0; color: var(--error); font-size: 0.9rem; font-weight: 500; }
+.auth-error:empty { display: none; }
+button.primary.wide { width: 100%; min-height: 3rem; }
+.auth-switch { margin: 0; text-align: center; color: var(--ink-soft); font-size: 0.92rem; }
+.auth-privacy { margin: 0.25rem 0 0; padding-top: 0.9rem; border-top: 1px solid var(--rule); font-size: 0.8rem; line-height: 1.45; }
+
+/* Account settings */
+.dialog-body { position: relative; display: grid; gap: 0.9rem; padding: 2rem 1.75rem 1.5rem; }
+.dialog-section { display: grid; gap: 0.75rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.dialog-section h3 { margin: 0; font-family: var(--font-display); font-size: 1.15rem; font-weight: 500; }
+.dialog-section .hint { margin: 0; }
+.auth-error.ok { color: var(--sage); }
+.danger-btn {
+  min-height: 3rem;
+  border: 1px solid var(--error);
+  background: transparent;
+  color: var(--error);
+  font-weight: 600;
+}
+.danger-btn:hover:not(:disabled) { background: var(--error); color: var(--card); border-color: var(--error); }
+.danger-btn.wide { width: 100%; }
+#account-btn { text-decoration: none; color: var(--ink); }
+#account-btn:hover { text-decoration: underline; }
+
+/* "Continue from page X?" floats just above the player, so it is seen even after the
+   page has scrolled to the saved sentence. */
+#resume-prompt {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(6.4rem + env(safe-area-inset-bottom, 0px));
+  width: min(40rem, calc(100% - 2rem));
+  margin: 0;
+  background: var(--card);
+  background-image: linear-gradient(var(--accent-wash), var(--accent-wash));
+  box-shadow: var(--shadow);
+}
 
 /* ---------- Phones ---------- */
 
-@media (max-width: 480px) {
-  h1 { font-size: 1.25rem; }
-  .tagline { font-size: 0.9rem; }
-  #drop-zone { padding: 1rem; }
-  #drop-zone p { display: none; } /* no drag and drop on touch screens */
+@media (max-width: 560px) {
+  .masthead, main { padding-inline: 1rem; }
+  .wordmark { font-size: 1.15rem; }
+  .pill { padding: 0 0.8rem; font-size: 0.9rem; }
+  #user-name { display: none; }
+  #account-btn::before { content: "Account"; }
+  .intro { padding-block: 2rem 1.25rem; }
+  .lede { font-size: 1.02rem; }
+  #drop-zone { padding: 1.5rem 1rem; }
+  .drop-title, .drop-sub, .drop-icon { display: none; } /* no drag and drop on touch screens */
   .setting-name { min-width: 0; flex-basis: 100%; }
   #voice-select { flex-basis: 100%; max-width: none; }
-  #controls { gap: 0.35rem; padding-inline: 0.5rem; }
-  #controls button { padding: 0 0.25rem; }
   .page-text { font-size: 1.1rem; }
+  #controls { width: calc(100% - 1rem); bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-radius: 18px; padding: 0.55rem 0.6rem 0.6rem; }
+  .controls-inner { flex-wrap: wrap; justify-content: center; gap: 0.35rem; }
+  #position { flex-basis: 100%; text-align: center; }
+  .book { grid-template-columns: 2rem 1fr auto; gap: 0.2rem 0.75rem; }
+  #resume-prompt { bottom: calc(8.2rem + env(safe-area-inset-bottom, 0px)); width: calc(100% - 1rem); }
+  .dialog-body { padding: 1.75rem 1.25rem 1.25rem; }
+  .spine { width: 2rem; height: 2.7rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * { scroll-behavior: auto !important; }
+  * { scroll-behavior: auto !important; transition: none !important; }
 }

@@ -1,7 +1,8 @@
 """Kokoro text-to-speech backend for the PDF audiobook reader.
 
-One endpoint, POST /api/tts, turns an English sentence into speech (GET /api/health says
-when the model is loaded). The frontend container proxies /api/ here. To run it without
+POST /api/tts turns an English sentence into speech (GET /api/health says
+when the model is loaded). Accounts and saved reading positions live in
+accounts.py under /api/auth and /api/books. The frontend container proxies /api/ here. To run it without
 Docker, from this folder (SITE_DIR also serves the frontend, so one process is enough):
 
     SITE_DIR=../frontend uvicorn app:app --port 8000
@@ -39,6 +40,8 @@ from fastapi.staticfiles import StaticFiles
 from kokoro_onnx import Kokoro
 from phonemizer.backend import EspeakBackend
 from pydantic import BaseModel, Field
+
+from accounts import router as accounts_router
 
 HERE = Path(__file__).resolve().parent
 MODEL_DIR = Path(os.environ.get("KOKORO_MODEL_DIR", HERE / "models"))
@@ -242,6 +245,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(accounts_router)  # accounts and reading progress (accounts.py)
 
 
 class SpeechRequest(BaseModel):

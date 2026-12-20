@@ -3,34 +3,71 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Open a PDF and listen to it read aloud, like an audiobook. Works in your browser; the file never leaves your device.">
+  <meta name="description" content="Open a PDF and listen to it read aloud, like an audiobook. The file never leaves your device.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)">
-  <title>PDF Audiobook Reader</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%A7%3C/text%3E%3C/svg%3E">
+  <meta name="theme-color" content="#f3ede2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1a1714" media="(prefers-color-scheme: dark)">
+  <title>Read Aloud · PDF audiobooks</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b4532a'/%3E%3Cpath d='M18 20h12a6 6 0 0 1 6 6v20a5 5 0 0 0-5-5H18zM46 20H34a6 6 0 0 0-6 6v20a5 5 0 0 1 5-5h13z' fill='%23f3ede2' opacity='.95'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Literata:ital,opsz,wght@0,7..72,400..600;1,7..72,400&family=Instrument+Sans:wght@400..600&display=swap">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header>
-    <h1>PDF Audiobook Reader</h1>
-    <p class="tagline">Open a PDF and listen to it. Everything stays on your device.</p>
+  <header class="masthead">
+    <a class="wordmark" href="./" aria-label="Read Aloud, home">
+      <svg class="wordmark-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M10 16h14a8 8 0 0 1 8 8v26a6 6 0 0 0-6-6H10zM54 16H40a8 8 0 0 0-8 8v26a6 6 0 0 1 6-6h16z"/></svg>
+      <span>Read<em>Aloud</em></span>
+    </a>
+    <div id="account-area" class="account-area" hidden>
+      <button id="sign-in-btn" class="link-button" type="button">Sign in</button>
+      <button id="sign-up-btn" class="pill" type="button">Create account</button>
+      <div id="user-menu" class="user-menu" hidden>
+        <span class="avatar" id="user-avatar" aria-hidden="true"></span>
+        <button id="account-btn" class="link-button user-name" type="button" title="Account settings"><span id="user-name"></span></button>
+        <button id="sign-out-btn" class="link-button" type="button">Sign out</button>
+      </div>
+    </div>
   </header>
 
   <main>
-    <section id="drop-zone" aria-label="Open a PDF">
-      <p>Drag and drop a PDF here, or</p>
-      <input id="file-input" type="file" accept="application/pdf,.pdf">
-      <label class="file-button" for="file-input">Choose a PDF</label>
+    <section class="intro" id="intro">
+      <p class="eyebrow">Your PDFs, read out loud</p>
+      <h1>Hand it a book.<br><span class="soft">Put the kettle on.</span></h1>
+      <p class="lede">Open any PDF and it reads to you, sentence by sentence, in English or Arabic. The file stays on your device. Sign in and it remembers your page on every device you use.</p>
     </section>
+
+    <section id="drop-zone" aria-label="Open a PDF">
+      <div class="drop-inner">
+        <svg class="drop-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M28 6v10h10"/><path d="M24 34V22m-5 5 5-5 5 5"/></svg>
+        <p class="drop-title">Drop a PDF here</p>
+        <p class="drop-sub">or</p>
+        <input id="file-input" type="file" accept="application/pdf,.pdf">
+        <label class="file-button" for="file-input">Choose a file</label>
+      </div>
+      <p class="drop-compact">Reading something else? <label class="inline-link" for="file-input">Open another PDF</label></p>
+    </section>
+
+    <section id="shelf" class="shelf" aria-labelledby="shelf-title" hidden>
+      <div class="shelf-head">
+        <h2 id="shelf-title">Your shelf</h2>
+        <p class="hint">Open the same file again to pick up where you stopped.</p>
+      </div>
+      <ol id="shelf-list" class="shelf-list"></ol>
+    </section>
+
+    <p id="signed-out-note" class="signed-out-note" hidden>
+      <button id="signed-out-sign-up" class="inline-link" type="button">Make a free account</button> to keep your place across your phone and computer. We only save which page you're on, never the book.
+    </p>
 
     <noscript><p class="support-note">This app needs JavaScript turned on.</p></noscript>
     <p id="support-note" role="alert" hidden></p>
     <p id="status" role="status" aria-live="polite"></p>
 
-    <label id="natural-voice-setting" class="check">
-      <input id="natural-voice-toggle" type="checkbox">
-      <span>Natural English voice <span class="hint">(English sentences are sent to this site's server to be spoken)</span></span>
+    <label id="natural-voice-setting" class="check toggle">
+      <input id="natural-voice-toggle" type="checkbox" role="switch">
+      <span>Natural English voice <span class="hint">· English sentences are sent to this site's server to be spoken</span></span>
     </label>
     <p id="engine-status" role="status" aria-live="polite"></p>
     <p id="voice-note" role="status" aria-live="polite" hidden></p>
@@ -52,7 +89,7 @@
       </div>
     </section>
 
-    <section id="resume-prompt" class="panel" aria-label="Continue reading" hidden>
+    <section id="resume-prompt" class="panel note" aria-label="Continue reading" hidden>
       <p id="resume-text"></p>
       <div class="row">
         <button id="resume-yes" class="primary" type="button">Continue</button>
@@ -60,7 +97,7 @@
       </div>
     </section>
 
-    <section id="reader-settings" class="panel" aria-label="Reader settings" hidden>
+    <section id="reader-settings" class="panel settings" aria-label="Reader settings" hidden>
       <div class="row">
         <label class="setting-name" for="speed-input">Speed</label>
         <input id="speed-input" type="range" min="0.5" max="2" step="0.1" value="1">
@@ -73,11 +110,11 @@
       </div>
       <div class="row">
         <form id="page-form" aria-label="Go to page">
-          <label class="setting-name" for="page-input">Go to page</label>
-          <input id="page-input" type="number" min="1" inputmode="numeric">
+          <label class="setting-name" for="page-input">Page</label>
+          <input id="page-input" type="number" min="1" inputmode="numeric" placeholder="#">
           <button type="submit">Go</button>
         </form>
-        <label class="check"><input id="autoscroll-toggle" type="checkbox" checked> Auto-scroll</label>
+        <label class="check"><input id="autoscroll-toggle" type="checkbox" checked> Follow along</label>
       </div>
     </section>
 
@@ -85,12 +122,78 @@
   </main>
 
   <div id="controls" role="group" aria-label="Playback controls">
-    <p id="position"><span id="page-position"></span><span id="time-left"></span></p>
-    <button id="prev-btn" type="button" title="Previous sentence (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled>Previous</button>
-    <button id="play-btn" class="primary" type="button" title="Play / pause (Space)" aria-keyshortcuts="Space" disabled>Play</button>
-    <button id="stop-btn" type="button" title="Stop and go to the start of the page" disabled>Stop</button>
-    <button id="next-btn" type="button" title="Next sentence (Right arrow)" aria-keyshortcuts="ArrowRight" disabled>Next</button>
+    <div class="controls-inner">
+      <p id="position"><span id="book-title"></span><span id="page-position"></span><span id="time-left"></span></p>
+      <div class="buttons">
+        <button id="prev-btn" class="icon-btn" type="button" title="Previous sentence (Left arrow)" aria-label="Previous sentence" aria-keyshortcuts="ArrowLeft" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5 9 12l10 7z"/></svg>
+        </button>
+        <button id="play-btn" class="play-btn" type="button" title="Play / pause (Space)" aria-label="Play" aria-keyshortcuts="Space" disabled>
+          <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+        </button>
+        <button id="next-btn" class="icon-btn" type="button" title="Next sentence (Right arrow)" aria-label="Next sentence" aria-keyshortcuts="ArrowRight" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l10 7-10 7z"/></svg>
+        </button>
+        <button id="stop-btn" class="icon-btn small" type="button" title="Stop and go to the start of the page" aria-label="Stop" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>
+        </button>
+      </div>
+    </div>
   </div>
+
+  <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title">
+    <form id="auth-form" method="dialog" novalidate>
+      <button class="dialog-close" type="button" id="auth-close" aria-label="Close">×</button>
+      <h2 id="auth-title">Welcome back</h2>
+      <p id="auth-sub" class="auth-sub">Sign in to find your place in every book.</p>
+      <label class="field" id="auth-name-field">
+        <span>Your name <span class="hint">(optional)</span></span>
+        <input id="auth-name" name="name" type="text" autocomplete="name" maxlength="80">
+      </label>
+      <label class="field">
+        <span>Email</span>
+        <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200">
+        <span class="hint" id="auth-password-hint">At least 8 characters.</span>
+      </label>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+      <button id="auth-submit" class="primary wide" type="submit">Sign in</button>
+      <p class="auth-switch"><span id="auth-switch-text">New here?</span> <button id="auth-switch" class="inline-link" type="button">Create an account</button></p>
+      <p class="hint auth-privacy">We keep your email, a scrambled password, and the page you reached in each book. Your PDFs never leave your device.</p>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" class="auth-dialog" aria-labelledby="settings-title">
+    <div class="dialog-body">
+      <button class="dialog-close" type="button" id="settings-close" aria-label="Close">×</button>
+      <h2 id="settings-title">Your account</h2>
+      <p class="auth-sub" id="settings-email"></p>
+
+      <form id="password-form" class="dialog-section" novalidate>
+        <h3>Change password</h3>
+        <label class="field"><span>Current password</span>
+          <input id="pw-current" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <label class="field"><span>New password</span>
+          <input id="pw-new" type="password" autocomplete="new-password" required minlength="8" maxlength="200">
+          <span class="hint">At least 8 characters. Your other devices will need to sign in again.</span></label>
+        <p id="pw-message" class="auth-error" role="alert"></p>
+        <button id="pw-submit" class="primary wide" type="submit">Change password</button>
+      </form>
+
+      <form id="delete-form" class="dialog-section danger" novalidate>
+        <h3>Delete account</h3>
+        <p class="hint">This removes your account and your shelf for good. Places saved in this browser stay here.</p>
+        <label class="field"><span>Password, to confirm</span>
+          <input id="delete-password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <p id="delete-message" class="auth-error" role="alert"></p>
+        <button id="delete-submit" class="danger-btn wide" type="submit">Delete my account</button>
+      </form>
+    </div>
+  </dialog>
 
   <script type="module" src="js/main.js"></script>
 </body>
