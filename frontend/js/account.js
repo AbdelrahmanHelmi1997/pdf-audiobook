@@ -114,10 +114,9 @@ export async function signOut() {
   }
 }
 
-// True when an account already uses this email (asked while filling in the sign-up form).
-export async function emailTaken(email) {
-  const { taken } = await api("auth/email-taken", { method: "POST", body: { email } });
-  return taken;
+// For the sign-up form: { taken, problem, suggestion } for this address.
+export async function checkEmail(email) {
+  return api("auth/check-email", { method: "POST", body: { email } });
 }
 
 export async function changePassword(current, next) {

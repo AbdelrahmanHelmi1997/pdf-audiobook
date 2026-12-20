@@ -11,7 +11,7 @@ import {
 } from "./storage.js";
 import {
   initAccount, onAccountChange, currentUser, shelfEntry, syncProgress, signIn, createAccount, signOut, forgetBook,
-  getShelf, changePassword, deleteAccount, emailTaken,
+  getShelf, changePassword, deleteAccount, checkEmail,
 } from "./account.js";
 import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
 
@@ -881,6 +881,7 @@ function setAuthMode(mode) {
     ? "One account, and your place in every book follows you around."
     : "Sign in to find your place in every book.";
   authNameField.hidden = !signUp;
+  showSuggestion(null);
   authPassword.autocomplete = signUp ? "new-password" : "current-password";
   authPasswordHint.hidden = !signUp;
   authSubmit.textContent = signUp ? "Create account" : "Sign in";
@@ -903,20 +904,45 @@ document.getElementById("auth-close").addEventListener("click", () => authDialog
 authForm.addEventListener("input", () => (authError.textContent = ""));
 
 const TAKEN_MESSAGE = "There is already an account with that email. Try signing in.";
-async function checkEmailFree() {
-  const email = authEmail.value.trim();
-  if (authMode !== "sign-up" || !email.includes("@")) return true;
-  try {
-    if (await emailTaken(email)) {
-      if (authMode === "sign-up" && authEmail.value.trim() === email) authError.textContent = TAKEN_MESSAGE;
-      return false;
-    }
-  } catch {
-    // can't check now: the server checks again when the account is created
-  }
-  return true;
+const authSuggest = document.getElementById("auth-suggest");
+
+// Offers "Did you mean …?" for a likely typo; clicking it fixes the address.
+function showSuggestion(address) {
+  authSuggest.replaceChildren();
+  authSuggest.hidden = !address;
+  if (!address) return;
+  const fix = document.createElement("button");
+  fix.type = "button";
+  fix.className = "inline-link";
+  fix.textContent = address;
+  fix.addEventListener("click", () => {
+    authEmail.value = address;
+    showSuggestion(null);
+    authError.textContent = "";
+    checkEmailUsable();
+  });
+  authSuggest.append("Did you mean ", fix, "?");
 }
-authEmail.addEventListener("change", checkEmailFree); // when leaving the field after typing
+
+// While creating an account: is the email usable and still free? Returns false (and says
+// why) when it isn't. The server checks again when the account is created.
+async function checkEmailUsable() {
+  const email = authEmail.value.trim();
+  if (authMode !== "sign-up" || !email) return true;
+  let result;
+  try {
+    result = await checkEmail(email);
+  } catch {
+    return true; // can't check now
+  }
+  if (authMode !== "sign-up" || authEmail.value.trim() !== email) return true; // changed meanwhile
+  showSuggestion(result.suggestion);
+  const problem = result.taken ? TAKEN_MESSAGE : result.problem;
+  if (problem) authError.textContent = problem;
+  return !problem;
+}
+authEmail.addEventListener("change", checkEmailUsable); // when leaving the field after typing
+authEmail.addEventListener("input", () => showSuggestion(null));
 authSwitch.addEventListener("click", () => setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"));
 authDialog.addEventListener("click", (event) => {
   if (event.target === authDialog) authDialog.close(); // a click on the dimmed backdrop
@@ -929,7 +955,7 @@ authForm.addEventListener("submit", async (event) => {
   if (!email || !email.includes("@")) return void (authError.textContent = "Please enter your email address.");
   if (authMode === "sign-up" && password.length < 8) return void (authError.textContent = "Passwords need at least 8 characters.");
   if (!password) return void (authError.textContent = "Please enter your password.");
-  if (!(await checkEmailFree())) return;
+  if (!(await checkEmailUsable())) return;
 
   authError.textContent = "";
   authSubmit.disabled = true;

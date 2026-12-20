@@ -11,7 +11,7 @@ HttpOnly cookie, and only a hash of that id is stored.
 Routes (all under /api):
     POST   /auth/register   {email, password, name?}  -> creates the account, signs in
     POST   /auth/login      {email, password}
-    POST   /auth/email-taken {email}           -> {"taken": bool}, for the sign-up form
+    POST   /auth/check-email {email}  -> {"taken", "problem", "suggestion"}, for the sign-up form
     POST   /auth/logout
     GET    /auth/me         -> {"user": the signed-in user, or null}
     POST   /auth/password   {current, new} -> changes the password, signs out other devices
@@ -25,7 +25,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import secrets
 import sqlite3
 import threading
@@ -35,6 +34,8 @@ from pathlib import Path
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from email_check import email_problem, suggestion
+
 HERE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("ACCOUNTS_DB", HERE / "data" / "accounts.db"))
 SESSION_COOKIE = "audiobook_session"
@@ -42,7 +43,6 @@ SESSION_DAYS = 60
 # Set COOKIE_SECURE=1 when the site is served over HTTPS, so the cookie never goes over plain HTTP.
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes")
 MAX_BOOKS_PER_USER = 500
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 router = APIRouter(prefix="/api")
 
@@ -202,8 +202,9 @@ class Login(BaseModel):
 @router.post("/auth/register")
 def register(body: Register, response: Response):
     email = body.email.strip().lower()
-    if not EMAIL_RE.match(email):
-        raise HTTPException(400, "That doesn't look like an email address.")
+    problem = email_problem(email)  # format, and whether the domain can receive mail
+    if problem:
+        raise HTTPException(400, problem)
     conn = db()
     try:
         cur = conn.execute(
@@ -223,16 +224,22 @@ class EmailCheck(BaseModel):
 MAX_EMAIL_CHECKS = 60  # per address per 15 minutes, so the list of accounts can't be scraped
 
 
-@router.post("/auth/email-taken")
-def email_taken(body: EmailCheck, request: Request):
+@router.post("/auth/check-email")
+def check_email(body: EmailCheck, request: Request):
+    """For the sign-up form: is the address usable, already taken, or a likely typo?"""
     key = _limit_key(request, "(email check)")
     with _attempts_lock:
         recent = [t for t in _attempts.get(key, []) if time.time() - t < WINDOW]
         if len(recent) >= MAX_EMAIL_CHECKS:
             raise HTTPException(429, "Too many checks. Wait a few minutes and try again.")
         _attempts[key] = recent + [time.time()]
-    row = db().execute("SELECT 1 FROM users WHERE email = ?", (body.email.strip().lower(),)).fetchone()
-    return {"taken": row is not None}
+    email = body.email.strip().lower()
+    row = db().execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone()
+    return {
+        "taken": row is not None,
+        "problem": None if row else email_problem(email),
+        "suggestion": suggestion(email),
+    }
 
 
 @router.post("/auth/login")

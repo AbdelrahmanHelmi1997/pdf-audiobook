@@ -615,6 +615,8 @@ button.primary.wide { width: 100%; min-height: 3rem; }
 .dialog-section h3 { margin: 0; font-family: var(--font-display); font-size: 1.15rem; font-weight: 500; }
 .dialog-section .hint { margin: 0; }
 .auth-error.ok { color: var(--sage); }
+.suggest { color: var(--ink-soft); }
+.suggest .inline-link { font-size: inherit; font-weight: 600; color: var(--accent-deep); }
 .danger-btn {
   min-height: 3rem;
   border: 1px solid var(--error);
