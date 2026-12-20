@@ -1,5 +1,5 @@
 // Natural-sounding English voice: Kokoro (82M-parameter neural TTS) running on the server
-// that hosts this site (see server/app.py). Nothing is downloaded to the device: each English
+// that hosts this site (see backend/app.py). Nothing is downloaded to the device: each English
 // sentence is sent to the server, which sends back its audio.
 
 const API_BASE = "api/"; // relative, so it also works when the site lives under a sub-path

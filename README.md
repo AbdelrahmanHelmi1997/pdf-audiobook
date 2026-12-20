@@ -18,19 +18,19 @@ The PDF never leaves your device: it is opened and read in your browser, with no
 
 ## Run it locally
 
-**With the natural voice** (the site plus the Kokoro server, Python 3.12):
+**With the natural voice** (the backend serves the frontend too, Python 3.12):
 
 ```sh
-uv venv -p 3.12 .venv && uv pip install -p .venv -r server/requirements.txt
-mkdir -p server/models && cd server/models
+uv venv -p 3.12 .venv && uv pip install -p .venv -r backend/requirements.txt
+mkdir -p backend/models && cd backend/models
 curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
 curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
-cd ../.. && .venv/bin/uvicorn server.app:app --port 8000
+cd .. && SITE_DIR=../frontend ../.venv/bin/uvicorn app:app --port 8000
 ```
 
 Or with Docker, see [Run with Docker Compose](#run-with-docker-compose).
 
-**Without the natural voice**, the app is plain HTML, CSS and JavaScript modules with no build step. It must be served over HTTP, because browsers don't load JavaScript modules from `file://` addresses. Double-clicking `index.html` will **not** work. From this folder, run one of these:
+**Without the natural voice**, the app is plain HTML, CSS and JavaScript modules with no build step. It must be served over HTTP, because browsers don't load JavaScript modules from `file://` addresses. Double-clicking `frontend/index.html` will **not** work. From the `frontend` folder, run one of these:
 
 ```sh
 python3 -m http.server 8000
@@ -58,7 +58,11 @@ To turn the natural voice off completely, open `index.html?voice=browser`.
 
 ## Run with Docker Compose
 
-The easiest way to run everything (site + natural voice) on any machine with Docker:
+The easiest way to run everything on any machine with Docker. It starts two containers:
+
+- **frontend**: nginx serves the site and forwards `/api/` requests to the backend.
+- **backend**: the Kokoro natural-voice API. It isn't reachable from outside; only the frontend's port is open.
+
 
 ```sh
 git clone https://github.com/AbdelrahmanHelmi1997/pdf-audiobook.git
@@ -66,7 +70,7 @@ cd pdf-audiobook
 docker compose up -d --build
 ```
 
-Then open <http://localhost:8080>, or `http://<machine-ip>:8080` from another device on the network. The first build downloads the voice model (about 325 MB) and takes a few minutes.
+Then open <http://localhost:8080>, or `http://<machine-ip>:8080` from another device on the network. The first build downloads the voice model (about 325 MB) and takes a few minutes. The frontend starts once the backend has loaded the model.
 
 Optional settings, as environment variables or in a `.env` file next to `compose.yaml`:
 
@@ -83,23 +87,28 @@ Phones and other devices reach it over plain HTTP, which works for this app. To 
 ## Project layout
 
 ```
-index.html
-css/style.css
-js/
-  main.js           wires the page together (UI, loading, playback, saving)
-  pdf.js            opens PDFs, extracts text per page, renders pages for OCR
-  text.js           cleans text, removes headers/footers, splits sentences, detects language
-  text-worker.js    runs text.js in a background thread for big books
-  background.js     background-thread helper and "work in small slices" helper
-  player.js         the sentence queue: play, pause, stop, next/previous, jump
-  browser-speech.js voice engine using the browser's speechSynthesis
-  kokoro.js         natural English voice engine (asks the Kokoro server for audio)
-  voices.js         loads and picks browser voices
-  ocr.js            text recognition for scanned pages (Tesseract.js)
-  storage.js        saved settings, reading progress and recognized text (localStorage)
-server/app.py       Kokoro text-to-speech server (FastAPI); also serves the site
-Dockerfile          builds the site + server image
-compose.yaml        runs it with Docker Compose
+frontend/
+  Dockerfile        nginx image that serves the site
+  nginx.conf        serves the files and forwards /api/ to the backend
+  index.html
+  css/style.css
+  js/
+    main.js         wires the page together (UI, loading, playback, saving)
+    pdf.js          opens PDFs, extracts text per page, renders pages for OCR
+    text.js         cleans text, removes headers/footers, splits sentences, detects language
+    text-worker.js  runs text.js in a background thread for big books
+    background.js   background-thread helper and "work in small slices" helper
+    player.js       the sentence queue: play, pause, stop, next/previous, jump
+    browser-speech.js voice engine using the browser's speechSynthesis
+    kokoro.js       natural English voice engine (asks the backend for audio)
+    voices.js       loads and picks browser voices
+    ocr.js          text recognition for scanned pages (Tesseract.js)
+    storage.js      saved settings, reading progress and recognized text (localStorage)
+backend/
+  Dockerfile        Kokoro voice API image (downloads the model at build time)
+  app.py            Kokoro text-to-speech API (FastAPI)
+  requirements.txt
+compose.yaml        runs frontend + backend together
 samples/            test PDFs: English, Arabic, mixed, scanned, broken, 300 and 400 pages
 ```
 

@@ -9,5 +9,5 @@ samples/arabic-voice-tests/
 __pycache__/
 
 # Kokoro model files (downloaded at build time, too big for git)
-server/models/
+backend/models/
 .venv/

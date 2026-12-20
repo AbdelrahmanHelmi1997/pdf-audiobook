@@ -1,9 +1,10 @@
-"""Kokoro text-to-speech server for the PDF audiobook reader.
+"""Kokoro text-to-speech backend for the PDF audiobook reader.
 
-Serves the static site and one endpoint, POST /api/tts, that turns an English sentence
-into speech. Run locally from the repository root:
+One endpoint, POST /api/tts, turns an English sentence into speech (GET /api/health says
+when the model is loaded). The frontend container proxies /api/ here. To run it without
+Docker, from this folder (SITE_DIR also serves the frontend, so one process is enough):
 
-    uvicorn server.app:app --port 8000
+    SITE_DIR=../frontend uvicorn app:app --port 8000
 """
 
 import asyncio
@@ -22,11 +23,11 @@ from fastapi.staticfiles import StaticFiles
 from kokoro_onnx import Kokoro
 from pydantic import BaseModel, Field
 
-ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = Path(os.environ.get("KOKORO_MODEL_DIR", ROOT / "server" / "models"))
+HERE = Path(__file__).resolve().parent
+MODEL_DIR = Path(os.environ.get("KOKORO_MODEL_DIR", HERE / "models"))
 MODEL_FILE = os.environ.get("KOKORO_MODEL_FILE", "kokoro-v1.0.onnx")
 VOICES_FILE = os.environ.get("KOKORO_VOICES_FILE", "voices-v1.0.bin")
-SITE_DIR = Path(os.environ.get("SITE_DIR", ROOT))
+SITE_DIR = os.environ.get("SITE_DIR")  # optional: also serve the frontend (local runs only)
 
 MAX_TEXT_LENGTH = 1500  # characters; the reader sends one sentence at a time
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
@@ -92,5 +93,6 @@ async def tts(request: SpeechRequest):
     return Response(to_wav(samples, sample_rate), media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
-# The site itself (index.html, css/, js/). Mounted last so /api/* wins.
-app.mount("/", StaticFiles(directory=SITE_DIR, html=True), name="site")
+# Local runs without Docker can serve the frontend from here too. Mounted last so /api/* wins.
+if SITE_DIR:
+    app.mount("/", StaticFiles(directory=SITE_DIR, html=True), name="site")

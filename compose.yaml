@@ -1,22 +1,28 @@
-# PDF audiobook reader + Kokoro natural-voice server.
+# PDF audiobook reader: frontend (nginx, the site) + backend (Kokoro natural-voice API).
 #
 #   docker compose up -d --build
 #   then open http://localhost:8080 (or http://<machine-ip>:8080 from another device)
 #
 # Optional settings (environment variables or a .env file next to this one):
-#   PORT     port on the host for plain HTTP (default 8080)
-#   THREADS  CPU cores to use for speech (default 2; more threads than real cores makes it slower)
+#   PORT     port on the host (default 8080)
+#   THREADS  CPU cores the backend uses for speech (default 2; more than real cores makes it slower)
 #   MODEL    kokoro-v1.0.onnx (best quality, default) or kokoro-v1.0.int8.onnx (smaller, for <1 GB RAM)
 
 services:
-  app:
+  frontend:
+    build: ./frontend
+    ports:
+      - "${PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy   # wait until the voice model is loaded
+    restart: unless-stopped
+
+  backend:
     build:
-      context: .
+      context: ./backend
       args:
         MODEL_FILE: ${MODEL:-kokoro-v1.0.onnx}
     environment:
       KOKORO_THREADS: ${THREADS:-2}
-    ports:
-      - "${PORT:-8080}:7860"
     restart: unless-stopped
-
