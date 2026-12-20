@@ -14,6 +14,7 @@ Separately, common typos of big providers get a suggestion ("gmial.com" -> "gmai
 That is only a hint for the form; it never blocks an address.
 """
 
+import os
 import re
 import threading
 import time
@@ -26,6 +27,9 @@ LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 TLD_RE = re.compile(r"^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
 
 DNS_TIMEOUT = 3.0  # seconds for the whole lookup
+# Automated tests turn the DNS lookup off (EMAIL_DNS_CHECK=0) so they can use example.com
+# addresses; the format check still applies. Never turn it off on a real server.
+DNS_CHECK = os.environ.get("EMAIL_DNS_CHECK", "1") != "0"
 CACHE_SECONDS = 6 * 3600
 
 NOT_AN_EMAIL = "That doesn't look like an email address."
@@ -91,7 +95,10 @@ def domain_accepts_mail(domain: str) -> bool:
 
 def email_problem(email: str) -> str | None:
     """None if the address is usable, else a message for the user. `email` is lowercased."""
-    return format_problem(email) or (None if domain_accepts_mail(email.split("@")[1]) else NO_MAIL)
+    problem = format_problem(email)
+    if problem or not DNS_CHECK:
+        return problem
+    return None if domain_accepts_mail(email.split("@")[1]) else NO_MAIL
 
 
 def suggestion(email: str) -> str | None:

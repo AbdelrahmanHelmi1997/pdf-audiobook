@@ -1,0 +1,10 @@
+# Test-only settings, layered on top of compose.yaml by the end-to-end tests:
+#   docker compose -f compose.yaml -f tests/compose.e2e.yaml up -d --build
+# Test accounts use example.com addresses, which have no mail servers, so the DNS part of
+# the email check is switched off here (the format check still runs). Never use this file
+# for a real server.
+services:
+  backend:
+    environment:
+      EMAIL_DNS_CHECK: "0"
+      AUTH_MAX_FAILURES: "1000"

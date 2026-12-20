@@ -14,3 +14,8 @@ backend/models/
 
 # Local accounts database
 backend/data/
+
+# Test tooling and results
+node_modules/
+tests/e2e/test-results/
+tests/e2e/playwright-report/

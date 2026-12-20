@@ -119,6 +119,17 @@ export async function checkEmail(email) {
   return api("auth/check-email", { method: "POST", body: { email } });
 }
 
+// Always "ok", whether or not the email has an account.
+export async function forgotPassword(email) {
+  await api("auth/forgot", { method: "POST", body: { email } });
+}
+
+export async function resetPassword(token, password) {
+  user = await api("auth/reset", { method: "POST", body: { token, password } });
+  available = true;
+  await refreshShelf();
+}
+
 export async function changePassword(current, next) {
   await api("auth/password", { method: "POST", body: { current, new: next } });
 }

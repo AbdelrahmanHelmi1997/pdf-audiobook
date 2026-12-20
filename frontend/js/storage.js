@@ -29,6 +29,23 @@ export function bookKey(file, pageCount) {
   return `${PROGRESS_PREFIX}${file.name}|${file.size}|${pageCount}`;
 }
 
+export function removeProgress(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // nothing to remove
+  }
+}
+
+// Forgets every reading position kept in this browser (after deleting the account).
+export function clearAllProgress() {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(PROGRESS_PREFIX)) localStorage.removeItem(key);
+  } catch {
+    // storage blocked
+  }
+}
+
 export function loadProgress(key) {
   try {
     return JSON.parse(localStorage.getItem(key)) || null;
@@ -37,7 +54,7 @@ export function loadProgress(key) {
   }
 }
 
-// progress: { index, page, rate, voices: { [lang]: voiceName }, naturalVoiceName }
+// progress: { index, page, title, pageCount, rate, voices: { [lang]: voiceName }, naturalVoiceName }
 export function saveProgress(key, progress) {
   try {
     localStorage.setItem(key, JSON.stringify({ ...progress, savedAt: Date.now() }));
@@ -50,14 +67,19 @@ export function saveProgress(key, progress) {
 export const accountKey = (key) => key.slice(PROGRESS_PREFIX.length);
 
 // A position in the shape the account server stores.
+// The local storage key for a book identified by its content hash ("sha256:...").
+export const hashKey = (hash) => PROGRESS_PREFIX + hash;
+
+// Older positions were keyed "name|size|pageCount"; newer ones by content hash, with the
+// title and page count saved alongside.
 export function toAccountProgress(key, progress) {
   const parts = accountKey(key).split("|");
-  const pageCount = Number(parts.pop()) || 0;
+  const legacyPageCount = Number(parts.pop()) || 0;
   parts.pop(); // size
   return {
     key: accountKey(key),
-    title: parts.join("|") || "Untitled",
-    pageCount,
+    title: String(progress.title || parts.join("|") || "Untitled").slice(0, 300),
+    pageCount: progress.pageCount ?? legacyPageCount,
     page: progress.page ?? 0,
     index: progress.index ?? 0,
     rate: Math.min(Math.max(Number(progress.rate) || 1, 0.5), 2),

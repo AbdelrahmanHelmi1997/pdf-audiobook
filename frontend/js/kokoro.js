@@ -20,7 +20,7 @@ export const NATURAL_VOICES = [
 ];
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2;
-const CACHE_LIMIT = 16; // generated sentences kept in memory (the current one plus look-ahead)
+const CACHE_LIMIT = 40; // generated sentences kept in this tab's memory (recent ones, so "previous" is instant, plus look-ahead)
 const MAX_PARALLEL = 2; // read-ahead sentences requested at once (the one playing next never waits)
 const RETRIES = 3; // extra tries for a sentence someone is waiting for, when the server is busy
 // Lets the server share its workers fairly between listeners (one id per browser tab).
@@ -82,13 +82,14 @@ async function synthesize(text, voice, speed, { priority = "now", signal } = {})
       });
     } catch (err) {
       if (signal?.aborted) throw codedError("canceled");
-      if (attempt >= retries || err?.name === "AbortError") throw err; // timeouts are not retried
+      // Offline, server down, or a timeout: the network is the problem.
+      if (attempt >= retries || err?.name === "AbortError") throw codedError("network", err?.name === "AbortError" ? "the server did not answer" : "no connection");
       await wait(1000 * (attempt + 1), signal);
       continue;
     }
     if (response.ok) return decodeWav(await response.arrayBuffer());
     const retryable = response.status === 503 || response.status === 502 || response.status === 504;
-    if (!retryable || attempt >= retries) throw new Error(`server answered ${response.status}`);
+    if (!retryable || attempt >= retries) throw codedError(retryable ? "network" : "rejected", `server answered ${response.status}`);
     const retryAfter = Number(response.headers.get("Retry-After")) || attempt + 1;
     await wait(retryAfter * 1000, signal);
   }
@@ -185,6 +186,15 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
       job.resolve(audio);
     } catch (err) {
       if (running.get(job.key) === job) cache.delete(job.key);
+      if (err.code === "network" && job.urgent) {
+        // Someone is waiting and the server can't be reached: give up on the natural voice for
+        // now, so the player carries on with the browser's voice instead of going silent.
+        running.delete(job.key);
+        job.reject(codedError("engine-unavailable"));
+        setState("failed", { message: err.message, network: true });
+        cancelAllJobs();
+        return;
+      }
       job.reject(err.code === "canceled" ? err : codedError("synthesis-failed", err?.message));
     }
     if (running.get(job.key) === job) running.delete(job.key);
@@ -264,6 +274,13 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     // False once connecting has failed; the caller then uses another engine.
     isUsable() {
       return state !== "failed";
+    },
+
+    // Forget a failure and try the server again (the connection came back, or the user asked).
+    reset() {
+      if (state !== "failed") return;
+      loadPromise = null;
+      state = "idle";
     },
 
     get voice() {

@@ -1,7 +1,9 @@
-import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs";
+// pdf.js 6.5.438, served from this site (vendor/pdfjs), so it works offline and needs no CDN.
+import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
+
+const RANGE_CHUNK = 256 * 1024; // bytes read from the file at a time
 
 // Error with a message that is safe to show to the user.
 // code: "locked" (password), "damaged" (not a valid PDF), "failed" (anything else).
@@ -12,11 +14,33 @@ export class PdfError extends Error {
   }
 }
 
+// Hands pdf.js the file in slices, when it asks for them, instead of copying the whole file
+// into memory up front: a 500-page book starts reading after only the parts it needs.
+class FileRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+  constructor(file) {
+    super(file.size, null);
+    this.file = file;
+  }
+
+  requestDataRange(begin, end) {
+    this.file
+      .slice(begin, end)
+      .arrayBuffer()
+      .then((buffer) => this.onDataRange(begin, new Uint8Array(buffer)))
+      .catch((err) => console.error("Could not read part of the PDF:", err));
+  }
+}
+
 // Opens the file and returns the PDF.js document.
 async function openPdf(file) {
-  const data = new Uint8Array(await file.arrayBuffer());
   try {
-    return await pdfjsLib.getDocument({ data }).promise;
+    return await pdfjsLib.getDocument({
+      range: new FileRangeTransport(file),
+      length: file.size,
+      rangeChunkSize: RANGE_CHUNK,
+      disableAutoFetch: true, // only read the parts of the file that are needed
+      disableStream: true,
+    }).promise;
   } catch (err) {
     if (err.name === "PasswordException") {
       throw new PdfError("This PDF is password-protected. Remove the password and try again.", "locked");

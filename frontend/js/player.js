@@ -112,6 +112,7 @@ export function createPlayer({
     cancelEngines();
     for (const engine of engines) engine.unlock?.(); // must happen inside the user's click / key press
     setPlaying(true);
+    onSentenceStart(sentences[currentIndex].id); // show (and save) the new place at once, even if paused right away
     setTimeout(() => run(token), START_DELAY_MS);
   }
 

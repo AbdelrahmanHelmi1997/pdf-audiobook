@@ -180,9 +180,9 @@
       <div class="row">
         <span class="setting-name" id="text-size-label">Text size</span>
         <div class="segmented" role="group" aria-labelledby="text-size-label">
-          <button id="text-smaller" type="button" aria-label="Smaller text">A−</button>
+          <button id="text-smaller" type="button"><span aria-hidden="true">A−</span><span class="visually-hidden">Smaller text</span></button>
           <output id="text-size-value" aria-live="polite">100%</output>
-          <button id="text-larger" type="button" aria-label="Larger text">A+</button>
+          <button id="text-larger" type="button"><span aria-hidden="true">A+</span><span class="visually-hidden">Larger text</span></button>
         </div>
       </div>
       <div class="row">
@@ -211,6 +211,17 @@
 
     <section id="text-panel" aria-label="Book text"></section>
   </main>
+
+  <footer class="site-footer">
+    <nav aria-label="About ReadAloud">
+      <a href="privacy.html">Privacy</a>
+      <a href="terms.html">Terms</a>
+      <a href="faq.html">FAQ</a>
+    </nav>
+    <p>Your PDF never leaves your device.</p>
+  </footer>
+
+  <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
 
   <div id="controls" role="region" aria-label="Player" hidden>
     <div class="controls-inner">
@@ -246,17 +257,19 @@
         <span>Your name <span class="hint">(optional)</span></span>
         <input id="auth-name" name="name" type="text" autocomplete="name" maxlength="80">
       </label>
-      <label class="field">
+      <label class="field" id="auth-email-field">
         <span>Email</span>
         <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
         <span id="auth-suggest" class="hint suggest" aria-live="polite" hidden></span>
       </label>
-      <label class="field">
-        <span>Password</span>
+      <label class="field" id="auth-password-field">
+        <span id="auth-password-label">Password</span>
         <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200">
         <span class="hint" id="auth-password-hint">At least 8 characters.</span>
       </label>
+      <p class="forgot-row" id="forgot-row"><button id="forgot-btn" class="inline-link small-link" type="button">Forgot your password?</button></p>
       <p id="auth-error" class="auth-error" role="alert"></p>
+      <p id="auth-done" class="auth-done" role="status"></p>
       <button id="auth-submit" class="primary wide" type="submit">Sign in</button>
       <p class="auth-switch"><span id="auth-switch-text">New here?</span> <button id="auth-switch" class="inline-link" type="button">Create an account</button></p>
       <p class="hint auth-privacy">We keep your email, a scrambled password, and the page you reached in each book. Your PDFs never leave your device.</p>
@@ -282,7 +295,7 @@
 
       <form id="delete-form" class="dialog-section danger" novalidate>
         <h3>Delete account</h3>
-        <p class="hint">This removes your account and your shelf for good. Places saved in this browser stay here.</p>
+        <p class="hint">This removes your account, everything saved for it, and the places saved in this browser, for good.</p>
         <label class="field"><span>Password, to confirm</span>
           <input id="delete-password" type="password" autocomplete="current-password" required maxlength="200"></label>
         <p id="delete-message" class="auth-error" role="alert"></p>

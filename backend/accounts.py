@@ -15,6 +15,8 @@ Routes (all under /api):
     POST   /auth/logout
     GET    /auth/me         -> {"user": the signed-in user, or null}
     POST   /auth/password   {current, new} -> changes the password, signs out other devices
+    POST   /auth/forgot     {email}        -> emails a password-reset link (always answers the same)
+    POST   /auth/reset      {token, password} -> sets a new password from that link, signs in
     POST   /auth/delete     {password}     -> deletes the account and everything saved for it
     GET    /books           -> this user's books, most recently read first
     PUT    /books/progress  {key, title, pageCount, page, index, ...} -> saves a position
@@ -77,6 +79,11 @@ CREATE TABLE IF NOT EXISTS progress (
     PRIMARY KEY (user_id, book_key)
 );
 CREATE INDEX IF NOT EXISTS progress_recent ON progress(user_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
 """
 
 
@@ -161,7 +168,9 @@ def public_user(row: sqlite3.Row) -> dict:
 
 _attempts: dict[str, list[float]] = {}
 _attempts_lock = threading.Lock()
-MAX_FAILURES, WINDOW = 10, 15 * 60  # failed sign-ins per address and email, per 15 minutes
+# Failed sign-ins (and reset requests) per address and email, per 15 minutes. The tests raise
+# it (AUTH_MAX_FAILURES) because they sign in and out many times from one address.
+MAX_FAILURES, WINDOW = int(os.environ.get("AUTH_MAX_FAILURES", "10") or 10), 15 * 60
 
 
 def _limit_key(request: Request, email: str) -> str:
@@ -309,6 +318,95 @@ def delete_account(body: DeleteAccount, request: Request, response: Response,
     db().execute("DELETE FROM users WHERE id = ?", (user["id"],))  # sessions and progress cascade
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
+
+
+# ---------- Forgotten passwords ----------
+# A one-time link, valid for an hour. With SMTP settings it is emailed; without them (a
+# home server with no email account) it is written to the server log for the operator.
+
+import logging
+import smtplib
+from email.message import EmailMessage
+
+log = logging.getLogger("accounts")
+RESET_MINUTES = 60
+SMTP_HOST = os.environ.get("SMTP_HOST", "")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587") or 587)
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER)
+# The address in emailed links. Required for email: building links from the request's Host
+# header would let anyone send people links to a look-alike site.
+SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
+
+
+class Forgot(BaseModel):
+    email: str = Field(min_length=1, max_length=254)
+
+
+class Reset(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _send_reset(email: str, link: str) -> None:
+    if not (SMTP_HOST and SITE_URL):
+        # No email set up: the operator finds the link in `docker compose logs backend`.
+        log.warning("Password reset requested; email isn't set up, so here is the link to pass on: %s", link)
+        return
+    message = EmailMessage()
+    message["Subject"] = "Reset your ReadAloud password"
+    message["From"] = SMTP_FROM
+    message["To"] = email
+    message.set_content(
+        "Someone asked to reset the password for your ReadAloud account.\n\n"
+        f"Choose a new password here (the link works for {RESET_MINUTES} minutes, once):\n{link}\n\n"
+        "If it wasn't you, ignore this email; your password stays the same."
+    )
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+            smtp.starttls()
+            if SMTP_USER:
+                smtp.login(SMTP_USER, SMTP_PASSWORD)
+            smtp.send_message(message)
+    except (OSError, smtplib.SMTPException) as err:
+        log.error("Could not send a password reset email: %s", type(err).__name__)
+
+
+@router.post("/auth/forgot")
+def forgot_password(body: Forgot, request: Request):
+    email = body.email.strip().lower()
+    key = _limit_key(request, "(reset)")
+    _check_rate(key)
+    _record_failure(key)  # every request counts: at most MAX_FAILURES per 15 minutes
+    row = db().execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    if row:
+        token = secrets.token_urlsafe(32)
+        conn = db()
+        conn.execute("DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?", (row["id"], int(time.time())))
+        conn.execute("INSERT INTO password_resets VALUES (?, ?, ?)",
+                     (_token_hash(token), row["id"], int(time.time()) + RESET_MINUTES * 60))
+        base = SITE_URL or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', '')}"
+        _send_reset(email, f"{base}/?reset={token}")
+    # The same answer either way, so this can't be used to find out who has an account.
+    return {"ok": True}
+
+
+@router.post("/auth/reset")
+def reset_password(body: Reset, request: Request, response: Response):
+    key = _limit_key(request, "(reset token)")
+    _check_rate(key)
+    conn = db()
+    row = conn.execute("SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > ?",
+                       (_token_hash(body.token), int(time.time()))).fetchone()
+    if row is None:
+        _record_failure(key)
+        raise HTTPException(400, "This reset link has expired or was already used. Ask for a new one.")
+    conn.execute("DELETE FROM password_resets WHERE user_id = ?", (row["user_id"],))
+    conn.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(body.password), row["user_id"]))
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))  # sign out everywhere
+    start_session(response, row["user_id"])
+    return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone())
 
 
 # ---------- Reading progress ----------

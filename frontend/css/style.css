@@ -88,7 +88,7 @@ body {
 main { padding-block: 0 4rem; }
 /* With a book open, the fixed player sits at the bottom: leave exactly its height free
    (--player-h is measured by main.js) so nothing is ever hidden behind it. */
-body.has-book main { padding-bottom: calc(var(--player-h, 6rem) + 2.5rem); }
+body.has-book main { padding-bottom: 2rem; }
 
 button, input, select { font: inherit; color: inherit; }
 
@@ -690,7 +690,10 @@ input[type="range"] { accent-color: var(--accent); }
 .field .hint { font-weight: 400; font-size: 0.8rem; }
 
 .auth-error { margin: 0; min-height: 0; color: var(--error); font-size: 0.9rem; font-weight: 500; }
-.auth-error:empty { display: none; }
+.auth-error:empty, .auth-done:empty { display: none; }
+.auth-done { margin: 0; padding: 0.75rem 0.9rem; border-radius: 10px; background: var(--accent-wash); color: var(--ink); font-size: 0.92rem; }
+.forgot-row { margin: -0.4rem 0 0; text-align: end; }
+.small-link { font-size: 0.86rem; }
 button.primary.wide { width: 100%; min-height: 3rem; }
 .auth-switch { margin: 0; text-align: center; color: var(--ink-soft); font-size: 0.92rem; }
 .auth-privacy { margin: 0.25rem 0 0; padding-top: 0.9rem; border-top: 1px solid var(--rule); font-size: 0.8rem; line-height: 1.45; }
@@ -844,6 +847,57 @@ button.primary.wide { width: 100%; min-height: 3rem; }
 .is-playing .wave i:nth-child(4) { animation-delay: -0.8s; }
 @keyframes wave { 0%, 100% { height: 25%; } 50% { height: 100%; } }
 @media (prefers-reduced-motion: reduce) { .is-playing .wave i { height: 70%; } }
+
+/* A short message just above the player (voice fallback, sleep timer). */
+.toast {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--player-h, 0px) + 1.4rem + env(safe-area-inset-bottom, 0px));
+  width: max-content;
+  max-width: min(36rem, calc(100% - 2rem));
+  margin: 0;
+  padding: 0.7rem 1rem;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.92rem;
+  box-shadow: var(--shadow);
+}
+body:not(.has-book) .toast { bottom: 1.5rem; }
+
+/* ---------- Footer and the Privacy / Terms / FAQ pages ---------- */
+
+.site-footer {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 2.5rem;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.site-footer nav { display: flex; gap: 1.25rem; }
+.site-footer a { color: var(--ink); text-underline-offset: 0.2em; text-decoration-color: var(--rule-strong); }
+.site-footer a:hover { color: var(--accent-deep); }
+.site-footer p { margin: 0; }
+/* While reading, the footer keeps the player's height free below it, so nothing hides behind the player. */
+body.has-book .site-footer { padding-bottom: calc(var(--player-h, 6rem) + 2.5rem); }
+
+.doc-page .masthead .pill { display: inline-flex; align-items: center; text-decoration: none; }
+.prose { padding-block: 2.5rem 3rem; font-family: var(--font-read); font-size: 1.05rem; line-height: 1.7; }
+.prose h1 { font-size: clamp(2rem, 5.5vw, 2.9rem); margin-bottom: 1rem; }
+.prose h2 { margin: 2.2rem 0 0.4rem; font-family: var(--font-display); font-size: 1.35rem; font-weight: 500; letter-spacing: -0.01em; }
+.prose p, .prose li { color: var(--ink-soft); }
+.prose strong { color: var(--ink); }
+.prose ul { padding-left: 1.2rem; }
+.prose li { margin: 0.3rem 0; }
+.prose a { color: var(--accent-deep); text-underline-offset: 0.2em; }
+.prose .lede { margin-top: 0; }
 
 /* ---------- Phones ---------- */
 

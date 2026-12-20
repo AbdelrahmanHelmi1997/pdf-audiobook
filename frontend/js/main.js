@@ -2,16 +2,17 @@ import { extractPages, PdfError } from "./pdf.js";
 import { looksReversedArabic } from "./text.js";
 import { processPagesInBackground, forEachInSlices } from "./background.js";
 import { recognizePages } from "./ocr.js";
+import { contentHash } from "./hash.js";
 import { createPlayer } from "./player.js";
 import { createBrowserSpeech } from "./browser-speech.js";
 import { createKokoroEngine, NATURAL_VOICES } from "./kokoro.js";
 import {
   loadSettings, saveSettings, bookKey, loadProgress, saveProgress, loadOcrText, saveOcrText,
-  accountKey, toAccountProgress, allLocalProgress,
+  accountKey, toAccountProgress, allLocalProgress, hashKey, removeProgress, clearAllProgress,
 } from "./storage.js";
 import {
   initAccount, onAccountChange, currentUser, shelfEntry, syncProgress, signIn, createAccount, signOut, forgetBook,
-  getShelf, changePassword, deleteAccount, checkEmail,
+  getShelf, changePassword, deleteAccount, checkEmail, forgotPassword, resetPassword,
 } from "./account.js";
 import { isSpeechSupported, loadVoices, getAllVoices, getVoicesFor, pickDefaultVoice } from "./voices.js";
 
@@ -152,6 +153,7 @@ let wantedKey = null; // the shelf book the user asked to continue, until they o
 let sleepDeadline = null; // sleep timer: ms timestamp, for the minutes options
 let sleepAtPageEnd = null; // sleep timer: page number, for "end of this page"
 let sleepTicker = null;
+let lastMediaPage = null; // the page shown on the lock screen
 
 // The sentence at the reading position (the last one while waiting at the end for OCR).
 const currentSentence = () => bookSentences[Math.min(player.currentIndex, bookSentences.length - 1)];
@@ -198,6 +200,7 @@ function showVoiceMode() {
 
 function setVoiceMode() {
   naturalVoiceOn = voiceModeInputs.find((input) => input.checked)?.value === "natural";
+  if (naturalVoiceOn) kokoro?.reset(); // choosing it again is a fresh try
   saveSettings({ naturalVoice: naturalVoiceOn });
   if (!naturalVoiceOn) {
     engineStatus.textContent = "Using your device's built-in voices. Nothing is sent anywhere.";
@@ -214,7 +217,8 @@ function showEngineStatus({ state, message }) {
   } else if (state === "ready") {
     engineStatus.textContent = "Natural English voice ready.";
   } else if (state === "failed") {
-    engineStatus.textContent = `The natural voice could not be loaded (${message}). Using your browser's voice for English instead.`;
+    engineStatus.textContent = `The natural voice could not be reached (${message}). Using your browser's voice for English instead.`;
+    if (book) toast("Can't reach the natural voice, so your browser's voice is reading for now. It switches back when the connection returns.");
     updateAvailability();
   }
 }
@@ -234,6 +238,10 @@ function highlightSentence(id, { scroll = true } = {}) {
   if (sentence.lang !== pickerLang) renderVoicePicker();
   updatePosition();
   saveBookProgress();
+  if (player.isPlaying && sentence.pageNumber !== lastMediaPage) {
+    lastMediaPage = sentence.pageNumber;
+    updateMediaSession();
+  }
 }
 
 // ---------- Voices ----------
@@ -345,23 +353,35 @@ function saveBookProgress() {
   const naturalVoiceName = kokoro?.voice;
   const index = Math.min(player.currentIndex, bookSentences.length - 1);
   const page = bookSentences[index]?.pageNumber ?? 0;
-  const progress = { index, page, rate: player.rate, voices, naturalVoiceName, savedAt: Date.now() };
+  const progress = { index, page, title: book.title, pageCount: book.pageCount, rate: player.rate, voices, naturalVoiceName, savedAt: Date.now() };
   saveProgress(book.key, progress);
   syncProgress(toAccountProgress(book.key, progress)); // to the account, if signed in
+  // A place found under the old "name|size|pages" key now lives under the content hash.
+  if (book.legacyKey && book.legacyKey !== book.key && book.migrate) {
+    book.migrate = false;
+    removeProgress(book.legacyKey);
+    if (shelfEntry(accountKey(book.legacyKey))) forgetBook(accountKey(book.legacyKey)).catch(() => {});
+  }
   saveSettings({ rate: player.rate, voices, naturalVoiceName }); // defaults for the next new book
 }
 
 // Restores speed and voices, and returns the saved sentence index (0 if none).
 // The newer of this browser's saved place and the account's (another device may be ahead).
-function savedPlace(key) {
-  const local = loadProgress(key);
-  const remote = shelfEntry(accountKey(key));
-  if (!remote) return local;
-  return !local || (remote.savedAt ?? 0) > (local.savedAt ?? 0) ? remote : local;
+// Looks under the content hash first, then under the old "name|size|pages" key.
+function savedPlace() {
+  const keys = [book.key, book.legacyKey].filter(Boolean);
+  const candidates = keys.flatMap((key) => [
+    { key, place: loadProgress(key) },
+    { key, place: shelfEntry(accountKey(key)) },
+  ]).filter((c) => c.place);
+  if (candidates.length === 0) return null;
+  const newest = candidates.reduce((a, b) => ((b.place.savedAt ?? 0) > (a.place.savedAt ?? 0) ? b : a));
+  book.migrate = newest.key !== book.key;
+  return newest.place;
 }
 
 function restoreSettings() {
-  const saved = savedPlace(book.key);
+  const saved = savedPlace();
   const defaults = loadSettings();
   const rate = saved?.rate ?? defaults.rate ?? 1;
   chosenVoices = { ...(saved?.voices ?? defaults.voices ?? {}) };
@@ -408,6 +428,7 @@ const player = createPlayer({
     playBtn.classList.toggle("playing", playing);
     playBtn.setAttribute("aria-pressed", String(playing)); // a toggle: "Play", pressed while playing
     document.body.classList.toggle("is-playing", playing);
+    mediaPlaying(playing);
   },
   onFinished: () => setStatus("Finished reading."),
   onError: (code) => setStatus(ERROR_MESSAGES[code] || `Speech stopped because of an error (${code}).`, true),
@@ -499,7 +520,15 @@ async function showBook() {
   updateAvailability();
   if (sentences.length === 0) return true;
 
-  book = { key: target.key, pageCount: target.pageCount, wordsFrom: buildWordsFrom(sentences), positionPending: true, sample: Boolean(target.sample) };
+  book = {
+    key: target.key,
+    legacyKey: target.legacyKey,
+    title: target.file.name,
+    pageCount: target.pageCount,
+    wordsFrom: buildWordsFrom(sentences),
+    positionPending: true,
+    sample: Boolean(target.sample),
+  };
   pageInput.max = book.pageCount;
   readerSettings.hidden = false;
   bookTitleEl.textContent = target.file.name.replace(/\.pdf$/i, "");
@@ -610,7 +639,7 @@ const OCR_SAVE_EVERY = 5; // pages
 
 // Pages recognized on an earlier visit are reused, as long as the PDF is the same.
 function applySavedOcr() {
-  const saved = loadOcrText(rawBook.key);
+  const saved = loadOcrText(rawBook.key) || (rawBook.legacyKey && loadOcrText(rawBook.legacyKey));
   if (!saved) return;
   for (const page of rawBook.pages) {
     const text = saved.pages?.[page.pageNumber];
@@ -777,6 +806,10 @@ async function handleFile(file, { sample = false } = {}) {
   }
 
   const wanted = wantedKey; // a shelf book the user meant to open, if any
+  const hashing = contentHash(file).catch((err) => {
+    console.error("Could not fingerprint the book:", err);
+    return null; // falls back to the name|size|pages key
+  });
   const load = {};
   currentLoad = load;
   const isCurrent = () => currentLoad === load;
@@ -801,6 +834,12 @@ async function handleFile(file, { sample = false } = {}) {
     if (!isCurrent()) return;
     rawBook ||= { file, key: bookKey(file, 0), pageCount: 0, pages: [], sample }; // a PDF with no pages
     rawBook.loading = false;
+    // The book's identity is its content hash; the old name|size|pages key is kept for migration.
+    const hash = await hashing;
+    if (!isCurrent()) return;
+    rawBook.legacyKey = bookKey(file, rawBook.pageCount);
+    rawBook.key = hash ? hashKey(hash) : rawBook.legacyKey;
+    if (book) Object.assign(book, { key: rawBook.key, legacyKey: rawBook.legacyKey });
     applySavedOcr();
     showLoading("Preparing the text…", "", 1);
     if (!(await showBook())) return; // another PDF was opened meanwhile
@@ -814,7 +853,8 @@ async function handleFile(file, { sample = false } = {}) {
     }
     const offered = offerOcr();
     const pageCount = `${pages.length} page${pages.length === 1 ? "" : "s"}`;
-    const wantedBook = wanted && wanted !== accountKey(rawBook.key) ? getShelf().find((b) => b.key === wanted) : null;
+    const sameBook = wanted === accountKey(rawBook.key) || wanted === accountKey(rawBook.legacyKey);
+    const wantedBook = wanted && !sameBook ? getShelf().find((b) => b.key === wanted) : null;
     if (wantedBook && bookSentences.length > 0) {
       showNotice("This is a different file", `It isn't the same file as “${wantedBook.title}” on your shelf (the contents differ), so it starts from the beginning. Your place in that book is still saved.`, { info: true });
     } else if (bookSentences.length > 0) {
@@ -1013,28 +1053,41 @@ onAccountChange(({ user, available, shelf }) => {
   if (user) renderShelf(shelf);
 });
 
+// Modes: "sign-in", "sign-up", "forgot" (ask for a reset link), "reset" (new password from a link).
+const AUTH_TEXT = {
+  "sign-in": ["Welcome back", "Sign in to find your place in every book.", "Sign in", "New here?", "Create an account"],
+  "sign-up": ["Make yourself at home", "One account, and your place in every book follows you around.", "Create account", "Already have one?", "Sign in instead"],
+  forgot: ["Forgot your password?", "Tell us your email and we'll send you a link to choose a new one.", "Send me a link", "Remembered it?", "Back to sign in"],
+  reset: ["Choose a new password", "Pick a new password for your account. You'll be signed in on this device, and out everywhere else.", "Save new password", "Changed your mind?", "Back to sign in"],
+};
+let resetToken = null;
+
 function setAuthMode(mode) {
   authMode = mode;
-  const signUp = mode === "sign-up";
-  authTitle.textContent = signUp ? "Make yourself at home" : "Welcome back";
-  authSub.textContent = signUp
-    ? "One account, and your place in every book follows you around."
-    : "Sign in to find your place in every book.";
-  authNameField.hidden = !signUp;
-  showSuggestion(null);
-  authPassword.autocomplete = signUp ? "new-password" : "current-password";
-  authPasswordHint.hidden = !signUp;
-  authSubmit.textContent = signUp ? "Create account" : "Sign in";
-  authSwitchText.textContent = signUp ? "Already have one?" : "New here?";
-  authSwitch.textContent = signUp ? "Sign in instead" : "Create an account";
+  const [title, sub, submit, switchText, switchLink] = AUTH_TEXT[mode];
+  authTitle.textContent = title;
+  authSub.textContent = sub;
+  authSubmit.textContent = submit;
+  authSwitchText.textContent = switchText;
+  authSwitch.textContent = switchLink;
+  authNameField.hidden = mode !== "sign-up";
+  document.getElementById("auth-email-field").hidden = mode === "reset";
+  document.getElementById("auth-password-field").hidden = mode === "forgot";
+  document.getElementById("auth-password-label").textContent = mode === "reset" ? "New password" : "Password";
+  document.getElementById("forgot-row").hidden = mode !== "sign-in";
+  authPassword.autocomplete = mode === "sign-in" ? "current-password" : "new-password";
+  authPasswordHint.hidden = mode === "sign-in";
+  authSubmit.hidden = false;
+  document.getElementById("auth-done").textContent = "";
   authError.textContent = "";
+  showSuggestion(null);
 }
 
 function openAuth(mode) {
   setAuthMode(mode);
   authPassword.value = "";
   authDialog.showModal();
-  (mode === "sign-up" ? authName : authEmail).focus();
+  ({ "sign-up": authName, reset: authPassword }[mode] || authEmail).focus();
 }
 
 signInBtn.addEventListener("click", () => openAuth("sign-in"));
@@ -1083,32 +1136,60 @@ async function checkEmailUsable() {
 }
 authEmail.addEventListener("change", checkEmailUsable); // when leaving the field after typing
 authEmail.addEventListener("input", () => showSuggestion(null));
-authSwitch.addEventListener("click", () => setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"));
+authSwitch.addEventListener("click", () => setAuthMode(authMode === "sign-in" ? "sign-up" : "sign-in"));
+document.getElementById("forgot-btn").addEventListener("click", () => {
+  setAuthMode("forgot");
+  authEmail.focus();
+});
 authDialog.addEventListener("click", (event) => {
   if (event.target === authDialog) authDialog.close(); // a click on the dimmed backdrop
 });
+
+// Each field's problem, checked before anything is sent (the server checks again).
+function authProblem(email, password) {
+  if (authMode !== "reset" && (!email || !email.includes("@"))) return "Please enter your email address.";
+  if (authMode === "forgot") return null;
+  if ((authMode === "sign-up" || authMode === "reset") && password.length < 8) return "Passwords need at least 8 characters.";
+  if (!password) return "Please enter your password.";
+  return null;
+}
+
+const BUSY_LABELS = { "sign-up": "Creating your account…", "sign-in": "Signing in…", forgot: "Sending…", reset: "Saving…" };
 
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const email = authEmail.value.trim();
   const password = authPassword.value;
-  if (!email || !email.includes("@")) return void (authError.textContent = "Please enter your email address.");
-  if (authMode === "sign-up" && password.length < 8) return void (authError.textContent = "Passwords need at least 8 characters.");
-  if (!password) return void (authError.textContent = "Please enter your password.");
+  const problem = authProblem(email, password);
+  if (problem) return void (authError.textContent = problem);
   if (!(await checkEmailUsable())) return;
 
   authError.textContent = "";
   authSubmit.disabled = true;
   const label = authSubmit.textContent;
-  authSubmit.textContent = authMode === "sign-up" ? "Creating your account…" : "Signing in…";
+  authSubmit.textContent = BUSY_LABELS[authMode];
+  const mode = authMode;
   try {
+    if (mode === "forgot") {
+      await forgotPassword(email);
+      document.getElementById("auth-done").textContent =
+        `If ${email} has an account, a link to choose a new password is on its way. It works for an hour. Check your spam folder if it doesn't arrive.`;
+      authSubmit.hidden = true;
+      return;
+    }
     const local = allLocalProgress(); // places saved in this browser join the account
-    if (authMode === "sign-up") await createAccount(authName.value.trim(), email, password, local);
-    else await signIn(email, password, local);
+    if (mode === "sign-up") await createAccount(authName.value.trim(), email, password, local);
+    else if (mode === "sign-in") await signIn(email, password, local);
+    else await resetPassword(resetToken, password);
     authDialog.close();
     authForm.reset();
     const who = currentUser();
-    setStatus(authMode === "sign-up" ? `Welcome, ${who.name}. Your place in each book is now saved to your account.` : `Signed in as ${who.name}.`);
+    const done = {
+      "sign-up": `Welcome, ${who.name}. Your place in each book is now saved to your account.`,
+      "sign-in": `Signed in as ${who.name}.`,
+      reset: `Your password is changed, and you're signed in as ${who.name}.`,
+    };
+    setStatus(done[mode]);
     saveBookProgress(); // the open book, if any, joins the shelf right away
   } catch (err) {
     authError.textContent = err.message;
@@ -1117,6 +1198,16 @@ authForm.addEventListener("submit", async (event) => {
     authSubmit.textContent = label;
   }
 });
+
+// Opened from a password-reset email: ?reset=<token>.
+{
+  const params = new URLSearchParams(location.search);
+  resetToken = params.get("reset");
+  if (resetToken) {
+    history.replaceState(null, "", location.pathname); // the token shouldn't linger in the address bar
+    openAuth("reset");
+  }
+}
 
 signOutBtn.addEventListener("click", async () => {
   try {
@@ -1196,6 +1287,7 @@ deleteForm.addEventListener("submit", (event) => {
   if (!confirm("Delete your account and your shelf for good? This can't be undone.")) return;
   runAction(deleteSubmit, "Deleting…", deleteMessage, async () => {
     await deleteAccount(deletePassword.value);
+    clearAllProgress(); // "delete account" removes everything, here too
     location.reload();
   });
 });
@@ -1288,3 +1380,95 @@ themeToggle.addEventListener("click", () => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", showTheme);
 showTheme();
+
+// ---------- Short messages above the player ----------
+
+const toastEl = document.getElementById("toast");
+let toastTimer = null;
+function toast(message, ms = 7000) {
+  toastEl.textContent = message;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), ms);
+}
+
+// The connection came back: give the natural voice another chance.
+addEventListener("online", () => {
+  if (!kokoro || !naturalVoiceOn || kokoro.isUsable()) return;
+  kokoro.reset();
+  maybeLoadNaturalVoice();
+  updateAvailability();
+  if (player.isPlaying) player.restartIfPlaying();
+  toast("Back online: the natural voice is reading again.");
+});
+
+// ---------- Lock screen and headphone controls (Media Session) ----------
+// Browsers only show media controls while an <audio> element plays, and speech here comes
+// from Web Audio or speechSynthesis, so a silent looping clip keeps the controls alive.
+
+const mediaSession = "mediaSession" in navigator ? navigator.mediaSession : null;
+let keepAlive = null;
+
+function silentClip() {
+  const rate = 8000;
+  const samples = rate; // one second
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const v = new DataView(buffer);
+  const text = (offset, s) => [...s].forEach((c, i) => v.setUint8(offset + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + samples * 2, true); text(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, "data"); v.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
+function updateMediaSession() {
+  if (!mediaSession || !book) return;
+  const sentence = currentSentence();
+  mediaSession.metadata = new MediaMetadata({
+    title: book.title.replace(/\.pdf$/i, ""),
+    artist: sentence ? `Page ${sentence.pageNumber} of ${book.pageCount}` : "ReadAloud",
+    album: "ReadAloud",
+    artwork: [
+      { src: "icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+  });
+}
+
+function mediaPlaying(playing) {
+  if (!mediaSession) return;
+  mediaSession.playbackState = playing ? "playing" : "paused";
+  if (playing) {
+    keepAlive ||= Object.assign(new Audio(silentClip()), { loop: true });
+    keepAlive.play().catch(() => {}); // not essential: speech plays either way
+    updateMediaSession();
+  } else {
+    keepAlive?.pause();
+  }
+}
+
+if (mediaSession) {
+  const actions = {
+    play: () => player.resume(),
+    pause: () => player.pause(),
+    stop: () => player.stop(),
+    previoustrack: () => player.previous(),
+    nexttrack: () => player.next(),
+    seekbackward: () => player.previous(),
+    seekforward: () => player.next(),
+  };
+  for (const [action, handler] of Object.entries(actions)) {
+    try {
+      mediaSession.setActionHandler(action, handler);
+    } catch {
+      // this browser doesn't know the action
+    }
+  }
+}
+
+// ---------- Installable app (works offline once visited) ----------
+
+if ("serviceWorker" in navigator && isSecureContext) {
+  addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((err) => console.warn("No offline support:", err)));
+}
