@@ -12,9 +12,11 @@ How it stays fast with several listeners:
   may really use.
 - Finished sentences are kept in memory (KOKORO_CACHE_MB), and two listeners asking for the
   same sentence at once share one synthesis.
+- Sentences someone is waiting to hear ("now") go before read-ahead ones, and workers are
+  shared fairly between listeners.
 - Requests whose listener has gone (skipped ahead, closed the tab) are dropped before any
-  work is done, and when too many are waiting the server says "busy" (503) at once instead
-  of letting everyone time out.
+  work is done. When too many are waiting the server says "busy" (503) at once instead of
+  letting everyone time out, turning away read-ahead long before "now" requests.
 """
 
 import asyncio
@@ -27,6 +29,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import onnxruntime as ort
@@ -80,13 +83,14 @@ CPUS = available_cpus()
 WORKERS = int_env("KOKORO_WORKERS", 2 if CPUS >= 4 else 1)
 THREADS = int_env("KOKORO_THREADS", max(1, CPUS // WORKERS))
 MAX_WAITING = int_env("KOKORO_MAX_QUEUE", 64)  # requests waiting for a worker before 503s
+# Read-ahead requests are turned away much sooner, so a busy server spends its time on
+# sentences people are waiting to hear right now.
+MAX_WAITING_AHEAD = int_env("KOKORO_MAX_QUEUE_AHEAD", WORKERS * 3)
 CACHE_BYTES = int_env("KOKORO_CACHE_MB", 256) * 1024 * 1024
 
 kokoro: Kokoro | None = None
 voices: set[str] = set()
 executor: ThreadPoolExecutor | None = None
-worker_slots: asyncio.Semaphore | None = None
-waiting = 0  # requests queued for a worker slot
 
 # espeak (text -> phonemes) is not thread-safe, but it takes well under a millisecond per
 # sentence, so one lock around it costs nothing. Its backends are made once and reused.
@@ -149,13 +153,77 @@ class AudioCache:
             self.size -= len(old)
 
 
+NOW, AHEAD = 0, 1  # request priorities: a sentence someone is waiting to hear / read-ahead
+
+
+class Ticket:
+    """One request waiting for (or holding) a worker."""
+
+    _next = 0
+
+    def __init__(self, priority: int, client: str):
+        self.priority = priority
+        self.client = client
+        Ticket._next += 1
+        self.order = Ticket._next
+        self.granted: asyncio.Future = asyncio.get_running_loop().create_future()
+
+
+class Scheduler:
+    """Hands free workers to waiting requests: "now" before read-ahead, then the listener
+    with the fewest sentences in progress (so one busy listener can't crowd out the
+    others), then first come first served."""
+
+    def __init__(self, workers: int):
+        self.free = workers
+        self.waiting: list[Ticket] = []
+        self.active: dict[str, int] = {}  # client -> sentences being made for them
+
+    def count_waiting(self, priority: int | None = None) -> int:
+        return sum(1 for t in self.waiting if priority is None or t.priority == priority)
+
+    def _grant(self, ticket: Ticket) -> None:
+        self.active[ticket.client] = self.active.get(ticket.client, 0) + 1
+        ticket.granted.set_result(True)
+
+    async def acquire(self, ticket: Ticket) -> None:
+        if self.free > 0 and not self.waiting:
+            self.free -= 1
+            self._grant(ticket)
+            return
+        self.waiting.append(ticket)
+        try:
+            await ticket.granted
+        except asyncio.CancelledError:
+            if ticket in self.waiting:
+                self.waiting.remove(ticket)
+            elif ticket.granted.done():
+                self.release(ticket)  # granted just as we were cancelled: pass it on
+            raise
+
+    def release(self, ticket: Ticket) -> None:
+        count = self.active.get(ticket.client, 1) - 1
+        if count:
+            self.active[ticket.client] = count
+        else:
+            self.active.pop(ticket.client, None)
+        if self.waiting:
+            best = min(self.waiting, key=lambda t: (t.priority, self.active.get(t.client, 0), t.order))
+            self.waiting.remove(best)
+            self._grant(best)
+        else:
+            self.free += 1
+
+
 cache = AudioCache(CACHE_BYTES)
-in_flight: dict[tuple, asyncio.Future] = {}  # key -> synthesis already running for it
+scheduler: Scheduler | None = None
+# key -> (result shared with identical requests, the ticket making it)
+in_flight: dict[tuple, tuple[asyncio.Future, Ticket]] = {}
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global kokoro, voices, executor, worker_slots
+    global kokoro, voices, executor, scheduler
     options = ort.SessionOptions()
     options.intra_op_num_threads = THREADS
     options.inter_op_num_threads = 1
@@ -165,7 +233,7 @@ async def lifespan(_app: FastAPI):
     kokoro = Kokoro.from_session(session, str(MODEL_DIR / VOICES_FILE))
     voices = set(kokoro.get_voices())
     executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="tts")
-    worker_slots = asyncio.Semaphore(WORKERS)
+    scheduler = Scheduler(WORKERS)
     print(f"kokoro: {CPUS} CPUs, {WORKERS} workers x {THREADS} threads, cache {CACHE_BYTES >> 20} MB", flush=True)
     synthesize("Hello there.", "af_heart", 1.0)  # warm up (both accents)
     synthesize("Hello there.", "bf_emma", 1.0)
@@ -180,6 +248,7 @@ class SpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     voice: str = "af_heart"
     speed: float = Field(default=1.0, ge=MIN_SPEED, le=MAX_SPEED)
+    priority: Literal["now", "ahead"] = "now"
 
 
 def wav_response(audio: bytes) -> Response:
@@ -188,26 +257,58 @@ def wav_response(audio: bytes) -> Response:
 
 @app.get("/api/health")
 async def health():
-    return {"ok": kokoro is not None, "workers": WORKERS, "threads": THREADS, "waiting": waiting}
+    return {
+        "ok": kokoro is not None,
+        "workers": WORKERS,
+        "threads": THREADS,
+        "model": MODEL_FILE,
+        "waiting": scheduler.count_waiting() if scheduler else 0,
+    }
 
 
-async def run_synthesis(key: tuple, http_request: Request) -> bytes | None:
-    """Waits for a free worker, then synthesizes. None if the listener left while waiting."""
-    global waiting
-    if waiting >= MAX_WAITING:
-        raise HTTPException(503, "busy", headers={"Retry-After": "2"})
-    waiting += 1
+def client_id(http_request: Request) -> str:
+    """Who is asking: the browser tab's id, else the address it came from."""
+    return (
+        http_request.headers.get("x-client-id")
+        or http_request.headers.get("x-real-ip")
+        or (http_request.client.host if http_request.client else "unknown")
+    )[:64]
+
+
+def busy() -> HTTPException:
+    return HTTPException(503, "busy", headers={"Retry-After": "1"})
+
+
+async def wait_for_disconnect(http_request: Request) -> None:
+    """Returns when the listener closes the connection (the body has already been read)."""
+    while (await http_request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def run_synthesis(key: tuple, ticket: Ticket, http_request: Request) -> bytes | None:
+    """Waits for a worker, then synthesizes. None if the listener left while waiting."""
+    acquire = asyncio.create_task(scheduler.acquire(ticket))
+    gone = asyncio.create_task(wait_for_disconnect(http_request))
     try:
-        await worker_slots.acquire()
+        await asyncio.wait({acquire, gone}, return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        acquire.cancel()
+        raise
     finally:
-        waiting -= 1
+        listener_left = gone.done() and not gone.cancelled()
+        gone.cancel()
+    if not acquire.done():
+        acquire.cancel()  # leaves the queue (or passes on a worker granted meanwhile)
+        return None  # skipped or closed while waiting: no CPU spent on it
+    acquire.result()
+    if listener_left:
+        scheduler.release(ticket)
+        return None
     try:
-        if await http_request.is_disconnected():
-            return None  # skipped or closed: don't spend CPU on it
         text, voice, speed = key
         return await asyncio.get_running_loop().run_in_executor(executor, synthesize, text, voice, speed)
     finally:
-        worker_slots.release()
+        scheduler.release(ticket)
 
 
 @app.post("/api/tts")
@@ -218,22 +319,33 @@ async def tts(request: SpeechRequest, http_request: Request):
     if not text:
         raise HTTPException(400, "empty text")
     key = (text, request.voice, round(request.speed, 2))
+    priority = NOW if request.priority == "now" else AHEAD
 
     audio = cache.get(key)
     if audio is not None:
         return wav_response(audio)
 
-    # Someone already asked for this exact sentence: wait for their result.
+    # This exact sentence is already queued or being made: share it. A "now" request
+    # moves a queued read-ahead of the same sentence to the front.
     shared = in_flight.get(key)
     if shared is not None:
-        audio = await asyncio.shield(shared)
+        future, ticket = shared
+        if priority == NOW:
+            ticket.priority = NOW
+        audio = await asyncio.shield(future)
         if audio is not None:
             return wav_response(audio)
 
+    if priority == AHEAD and scheduler.count_waiting() >= MAX_WAITING_AHEAD:
+        raise busy()
+    if scheduler.count_waiting(NOW) >= MAX_WAITING:
+        raise busy()
+
     future = asyncio.get_running_loop().create_future()
-    in_flight[key] = future
+    ticket = Ticket(priority, client_id(http_request))
+    in_flight[key] = (future, ticket)
     try:
-        audio = await run_synthesis(key, http_request)
+        audio = await run_synthesis(key, ticket, http_request)
     except ValueError as err:
         future.set_result(None)
         raise HTTPException(400, str(err)) from err
@@ -241,7 +353,8 @@ async def tts(request: SpeechRequest, http_request: Request):
         future.set_result(None)  # waiters fall back to doing it themselves
         raise
     finally:
-        in_flight.pop(key, None)
+        if in_flight.get(key, (None,))[0] is future:
+            del in_flight[key]
     if not future.done():
         future.set_result(audio)
     if audio is None:

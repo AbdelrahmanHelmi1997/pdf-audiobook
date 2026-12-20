@@ -21,20 +21,27 @@ export const NATURAL_VOICES = [
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2;
 const CACHE_LIMIT = 16; // generated sentences kept in memory (the current one plus look-ahead)
-const MAX_PARALLEL = 2; // sentences requested at once (the server works on several in parallel)
-const RETRIES = 2; // extra tries when the server is busy (503) or the connection drops
+const MAX_PARALLEL = 2; // read-ahead sentences requested at once (the one playing next never waits)
+const RETRIES = 3; // extra tries for a sentence someone is waiting for, when the server is busy
+// Lets the server share its workers fairly between listeners (one id per browser tab).
+const CLIENT_ID = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
 function codedError(code, message = code) {
   return Object.assign(new Error(message), { code });
 }
 
-async function fetchWithTimeout(url, options = {}) {
+// options.signal (optional) cancels the request early, e.g. when the listener skips ahead.
+async function fetchWithTimeout(url, { signal, ...options } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const stop = () => controller.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
 }
 
@@ -48,27 +55,42 @@ function decodeWav(arrayBuffer) {
   return { samples, sampleRate };
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(codedError("canceled"));
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(codedError("canceled"));
+    });
+  });
+}
 
-async function synthesize(text, voice, speed) {
+// priority: "now" (someone is waiting to hear it; retried when the server is busy) or
+// "ahead" (read-ahead; given up at once when the server is busy, it is asked for again
+// as "now" when its turn comes).
+async function synthesize(text, voice, speed, { priority = "now", signal } = {}) {
+  const retries = priority === "now" ? RETRIES : 0;
   for (let attempt = 0; ; attempt++) {
     let response;
     try {
       response = await fetchWithTimeout(`${API_BASE}tts`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, voice, speed }),
+        headers: { "Content-Type": "application/json", "X-Client-Id": CLIENT_ID },
+        body: JSON.stringify({ text, voice, speed, priority }),
+        signal,
       });
     } catch (err) {
-      if (attempt >= RETRIES || err?.name === "AbortError") throw err; // timeouts are not retried
-      await wait(1000 * (attempt + 1));
+      if (signal?.aborted) throw codedError("canceled");
+      if (attempt >= retries || err?.name === "AbortError") throw err; // timeouts are not retried
+      await wait(1000 * (attempt + 1), signal);
       continue;
     }
     if (response.ok) return decodeWav(await response.arrayBuffer());
     const retryable = response.status === 503 || response.status === 502 || response.status === 504;
-    if (!retryable || attempt >= RETRIES) throw new Error(`server answered ${response.status}`);
+    if (!retryable || attempt >= retries) throw new Error(`server answered ${response.status}`);
     const retryAfter = Number(response.headers.get("Retry-After")) || attempt + 1;
-    await wait(retryAfter * 1000);
+    await wait(retryAfter * 1000, signal);
   }
 }
 
@@ -85,7 +107,7 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
 
   const cache = new Map(); // "voice|speed|text" -> Promise<{ samples, sampleRate }>
   let queue = []; // generation jobs not started yet
-  let generating = 0; // requests in progress
+  const running = new Map(); // key -> job being fetched now
 
   function setState(newState, details = {}) {
     state = newState;
@@ -117,7 +139,9 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     return loadPromise;
   }
 
-  // ---------- Generating audio (a few sentences at a time, urgent ones first) ----------
+  // ---------- Generating audio ----------
+  // The sentence about to play is fetched at once, marked "now"; read-ahead sentences are
+  // fetched a couple at a time, marked "ahead", so a busy server serves people first.
 
   function cancelQueuedJobs(code = "canceled") {
     for (const job of queue) {
@@ -127,20 +151,61 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     queue = [];
   }
 
-  function pump() {
-    while (generating < MAX_PARALLEL && state === "ready" && queue.length > 0) runJob(queue.shift());
+  // Stops the requests in progress too: after a skip or pause their sentences are not
+  // needed soon, and the server drops them if it has not started on them yet.
+  function cancelAllJobs() {
+    cancelQueuedJobs();
+    for (const job of running.values()) {
+      cache.delete(job.key);
+      job.controller.abort();
+      job.reject(codedError("canceled"));
+    }
+    running.clear();
   }
 
+  function pump() {
+    if (state !== "ready") return;
+    while (queue.length > 0 && (queue[0].urgent || running.size < MAX_PARALLEL)) runJob(queue.shift());
+  }
+
+  const request = (job, priority) =>
+    synthesizeSpeech(job.text, job.voice, job.speed, { priority, signal: job.controller.signal });
+
   async function runJob(job) {
-    generating++;
+    running.set(job.key, job);
     try {
-      job.resolve(await synthesizeSpeech(job.text, job.voice, job.speed));
+      let audio;
+      try {
+        audio = await request(job, job.urgent ? "now" : "ahead");
+      } catch (err) {
+        // A read-ahead the server turned away, but someone is waiting for it now.
+        if (!job.urgent || job.controller.signal.aborted) throw err;
+        audio = await (job.promotion || request(job, "now"));
+      }
+      job.resolve(audio);
     } catch (err) {
-      cache.delete(job.key);
-      job.reject(codedError("synthesis-failed", err?.message));
+      if (running.get(job.key) === job) cache.delete(job.key);
+      job.reject(err.code === "canceled" ? err : codedError("synthesis-failed", err?.message));
     }
-    generating--;
+    if (running.get(job.key) === job) running.delete(job.key);
     pump();
+  }
+
+  // The listener reached a sentence still being fetched as read-ahead: ask for it as "now".
+  function promote(key) {
+    const queued = queue.find((job) => job.key === key);
+    if (queued && !queued.urgent) {
+      queued.urgent = true;
+      queue = [queued, ...queue.filter((job) => job !== queued)];
+      pump();
+      return;
+    }
+    const job = running.get(key);
+    if (job && !job.urgent) {
+      job.urgent = true;
+      job.promotion = request(job, "now"); // the server moves the queued copy to the front
+      job.promotion.then(job.resolve, () => {});
+    }
   }
 
   function trimCache() {
@@ -149,12 +214,15 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
 
   function generateAudio(text, speed, { urgent }) {
     const key = `${voice}|${speed}|${text}`;
-    if (cache.has(key)) return cache.get(key);
+    if (cache.has(key)) {
+      if (urgent) promote(key);
+      return cache.get(key);
+    }
     if (state === "failed") return Promise.reject(codedError("engine-unavailable"));
     if (state === "idle") load().catch(() => {}); // failures are reported through onStatus
 
     const promise = new Promise((resolve, reject) => {
-      const job = { key, text, speed, voice, resolve, reject };
+      const job = { key, text, speed, voice, urgent, resolve, reject, controller: new AbortController() };
       if (urgent) queue.unshift(job);
       else queue.push(job);
     });
@@ -234,7 +302,7 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
 
     cancel() {
       playToken++;
-      cancelQueuedJobs();
+      cancelAllJobs();
       currentSource?.stop(); // fires "ended", which settles the pending speak()
     },
   };
