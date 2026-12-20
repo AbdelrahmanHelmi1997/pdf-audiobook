@@ -28,7 +28,7 @@ curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-fil
 cd ../.. && .venv/bin/uvicorn server.app:app --port 8000
 ```
 
-Or with Docker: `docker build -t pdf-audiobook . && docker run -p 8000:7860 pdf-audiobook`.
+Or with Docker, see [Run with Docker Compose](#run-with-docker-compose).
 
 **Without the natural voice**, the app is plain HTML, CSS and JavaScript modules with no build step. It must be served over HTTP, because browsers don't load JavaScript modules from `file://` addresses. Double-clicking `index.html` will **not** work. From this folder, run one of these:
 
@@ -56,17 +56,29 @@ To turn the natural voice off completely, open `index.html?voice=browser`.
   - PDF.js, the text-recognition engine, and its language data, from jsdelivr;
 - **Scrambled Arabic text:** some PDFs store Arabic text in a broken way. When the app detects reversed Arabic, it offers to recognize the text from the page images instead.
 
-## Deploy
+## Run with Docker Compose
 
-**Static site (free, no card):** GitHub Pages serves the repository as plain files. Every push to `main` updates <https://abdelrahmanhelmi1997.github.io/pdf-audiobook/>. It can't run the voice server, so there the app uses the browser's voices.
+The easiest way to run everything (site + natural voice) on any machine with Docker:
 
-**Site + natural voice on Render (free, no card):** `render.yaml` is a Render Blueprint. In the Render dashboard choose *New → Blueprint*, pick this repository, and apply. Every push to `main` redeploys it. The free plan has 512 MB of memory and 0.1 CPU, so it uses the small int8 model (`MODEL_FILE=kokoro-v1.0.int8.onnx`). Even so, the natural voice is about 9× slower than real time there, so expect long pauses between sentences. The service also sleeps after 15 minutes without visitors and takes about a minute to wake.
+```sh
+git clone https://github.com/AbdelrahmanHelmi1997/pdf-audiobook.git
+cd pdf-audiobook
+docker compose up -d --build
+```
 
-**Faster natural voice (needs a payment method):**
-- Google Cloud Run: `deploy/deploy-cloud-run.sh <project-id>` (2 vCPU / 2 GB, normally within the free tier).
-- Hugging Face Space (Docker Spaces need PRO): `deploy/push-to-hf.sh <user>/<space>`.
+Then open <http://localhost:8080>, or `http://<machine-ip>:8080` from another device on the network. The first build downloads the voice model (about 325 MB) and takes a few minutes.
 
-The `Dockerfile` runs on any Docker host. It listens on `$PORT` (default 7860). Set `KOKORO_THREADS` to the number of CPU cores the machine really has: too many threads makes speech several times slower. Build with `--build-arg MODEL_FILE=kokoro-v1.0.int8.onnx` for the smaller model.
+Optional settings, as environment variables or in a `.env` file next to `compose.yaml`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Port on the machine |
+| `THREADS` | `2` | CPU cores used for speech. More threads than real cores makes speech slower. |
+| `MODEL` | `kokoro-v1.0.onnx` | Use `kokoro-v1.0.int8.onnx` (smaller, slightly lower quality) on machines with under 1 GB of free memory |
+
+Stop it with `docker compose down`. After pulling new code, run `docker compose up -d --build` again.
+
+Phones and other devices reach it over plain HTTP, which works for this app. To put it on the internet, run it behind a reverse proxy that adds HTTPS.
 
 ## Project layout
 
@@ -86,9 +98,8 @@ js/
   ocr.js            text recognition for scanned pages (Tesseract.js)
   storage.js        saved settings, reading progress and recognized text (localStorage)
 server/app.py       Kokoro text-to-speech server (FastAPI); also serves the site
-Dockerfile          builds the site + server image (Render, Cloud Run, Hugging Face)
-render.yaml         Render Blueprint (free web service)
-deploy/             deploy scripts for Cloud Run and Hugging Face Spaces
+Dockerfile          builds the site + server image
+compose.yaml        runs it with Docker Compose
 samples/            test PDFs: English, Arabic, mixed, scanned, broken, 300 and 400 pages
 ```
 

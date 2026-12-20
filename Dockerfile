@@ -1,9 +1,8 @@
 # PDF audiobook reader + Kokoro text-to-speech server, in one container.
-# Built by Hugging Face Spaces (Docker SDK), and runnable anywhere Docker runs:
-#   docker build -t pdf-audiobook . && docker run -p 7860:7860 pdf-audiobook
+# Easiest with Docker Compose: docker compose up -d --build (see compose.yaml).
 FROM python:3.12-slim
 
-# Hugging Face Spaces runs the container as user 1000.
+# Run as a normal user, not root.
 RUN useradd -m -u 1000 user
 WORKDIR /app
 
@@ -22,11 +21,11 @@ COPY css /app/site/css
 COPY js /app/site/js
 COPY server/app.py server/app.py
 
-# Hugging Face free CPU Spaces have 2 vCPUs; raise this on bigger hardware.
+# KOKORO_THREADS should match the CPU cores the machine really has.
 ENV KOKORO_MODEL_DIR=/app/models KOKORO_MODEL_FILE=${MODEL_FILE} SITE_DIR=/app/site KOKORO_THREADS=2
 RUN chown -R user /app
 USER user
 
 EXPOSE 7860
-# Hosts like Render and Cloud Run say which port to use in $PORT.
+# Listens on $PORT if set, otherwise 7860.
 CMD ["sh", "-c", "exec uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-7860}"]
