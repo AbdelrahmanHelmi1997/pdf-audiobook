@@ -27,6 +27,7 @@ import io
 import math
 import os
 import threading
+import time
 import wave
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -83,10 +84,10 @@ def int_env(name: str, default: int) -> int:
 
 
 CPUS = available_cpus()
-# Measured on this model: one sentence at a time gets faster up to ~8 threads and slower
-# after that, while two sentences at once with half the cores each give the most sentences
-# per second. So: 2 workers on 4+ cores, 1 on fewer, and the cores split between them.
-WORKERS = int_env("KOKORO_WORKERS", 2 if CPUS >= 4 else 1)
+# Measured on this model: one sentence gets faster with more threads up to ~8 and slower
+# after that. With 4 CPUs, 1 worker x 4 threads beat 2 x 2 both for one sentence (0.19x vs
+# 0.31x real time) and for several at once (0.18x vs 0.23x). So: one worker per 8 cores.
+WORKERS = int_env("KOKORO_WORKERS", max(1, CPUS // 8))
 THREADS = int_env("KOKORO_THREADS", max(1, CPUS // WORKERS))
 MAX_WAITING = int_env("KOKORO_MAX_QUEUE", 64)  # requests waiting for a worker before 503s
 # Read-ahead requests are turned away much sooner, so a busy server spends its time on
@@ -95,6 +96,9 @@ MAX_WAITING_AHEAD = int_env("KOKORO_MAX_QUEUE_AHEAD", WORKERS * 3)
 # Off by default: the site promises that English sentences are not stored, so finished audio
 # (and the text it was made from) is dropped as soon as it is sent. Opt in with KOKORO_CACHE_MB.
 CACHE_BYTES = int_env("KOKORO_CACHE_MB", 0) * 1024 * 1024
+# One log line per sentence with timings and sizes only (never the text): KOKORO_LOG_TIMING=0 turns it off.
+LOG_TIMING = os.environ.get("KOKORO_LOG_TIMING", "1").strip() != "0"
+timing_log = logging.getLogger("readaloud.tts")
 
 kokoro: Kokoro | None = None
 voices: set[str] = set()
@@ -302,6 +306,7 @@ async def wait_for_disconnect(http_request: Request) -> None:
 
 async def run_synthesis(key: tuple, ticket: Ticket, http_request: Request) -> bytes | None:
     """Waits for a worker, then synthesizes. None if the listener left while waiting."""
+    queued_at = time.perf_counter()
     acquire = asyncio.create_task(scheduler.acquire(ticket))
     gone = asyncio.create_task(wait_for_disconnect(http_request))
     try:
@@ -321,7 +326,17 @@ async def run_synthesis(key: tuple, ticket: Ticket, http_request: Request) -> by
         return None
     try:
         text, voice, speed = key
-        return await asyncio.get_running_loop().run_in_executor(executor, synthesize, text, voice, speed)
+        started = time.perf_counter()
+        audio = await asyncio.get_running_loop().run_in_executor(executor, synthesize, text, voice, speed)
+        if LOG_TIMING:
+            took = time.perf_counter() - started
+            audio_seconds = (len(audio) - 44) / 2 / 24000  # 16-bit mono WAV at 24 kHz
+            timing_log.info(
+                "%s: %d chars -> %.1f s audio in %.2f s (%.2fx real time), waited %.2f s for a worker",
+                "now" if ticket.priority == NOW else "ahead", len(text), audio_seconds, took,
+                took / audio_seconds if audio_seconds else 0, started - queued_at,
+            )
+        return audio
     finally:
         scheduler.release(ticket)
 

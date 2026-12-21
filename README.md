@@ -75,14 +75,16 @@ cd pdf-audiobook
 docker compose up -d --build
 ```
 
-Then open <http://localhost:8080>, or `http://<machine-ip>:8080` from another device on the network. The first build downloads the voice model (about 325 MB) and takes a few minutes. The frontend starts once the backend has loaded the model.
+Then open <http://localhost:8080>. The port only listens on this machine (127.0.0.1); to reach it from other devices, put a reverse proxy in front or set `BIND=0.0.0.0`. The first build downloads the voice model (about 325 MB) and takes a few minutes. The frontend starts once the backend has loaded the model.
 
 Optional settings, as environment variables or in a `.env` file next to `compose.yaml`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `8080` | Port on the machine |
-| `WORKERS` | auto | Sentences the backend makes at the same time (2 on machines with 4+ cores, else 1) |
+| `BIND` | `127.0.0.1` | Address the port listens on (`0.0.0.0` = all networks) |
+| `LOG_TIMING` | `1` | Log one line per sentence with timings (never the text); `0` turns it off |
+| `WORKERS` | auto | Sentences the backend makes at the same time (1 per 8 cores, at least 1) |
 | `THREADS` | auto | CPU cores each worker uses (the available cores split between the workers) |
 | `CPUS` | all | Cap on the CPU cores the backend may use, to leave room for other programs |
 | `MODEL` | `kokoro-v1.0.onnx` | Use `kokoro-v1.0.int8.onnx` (smaller, slightly lower quality) on machines with under 1 GB of free memory |

@@ -1,11 +1,13 @@
 # PDF audiobook reader: frontend (nginx, the site) + backend (Kokoro natural-voice API).
 #
 #   docker compose up -d --build
-#   then open http://localhost:8080 (or http://<machine-ip>:8080 from another device)
+#   then open http://localhost:8080 (only this machine can reach it; set BIND=0.0.0.0 to
+#   open it to other devices, or put a reverse proxy such as nginx/Caddy in front)
 #
 # Optional settings (environment variables or a .env file next to this one):
 #   PORT     port on the host (default 8080)
-#   WORKERS  sentences the backend makes at the same time (default: 2 on 4+ cores, else 1)
+#   BIND     address the port listens on (default 127.0.0.1 = this machine only)
+#   WORKERS  sentences the backend makes at the same time (default: 1 per 8 cores, at least 1)
 #   THREADS  CPU cores each of those uses (default: the available cores split between workers)
 #   CPUS     cap on the CPU cores the backend may use (default: all of them)
 #   MODEL    kokoro-v1.0.onnx (best quality, default) or kokoro-v1.0.int8.onnx (smaller, for <1 GB RAM)
@@ -18,7 +20,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "${PORT:-8080}:80"
+      - "${BIND:-127.0.0.1}:${PORT:-8080}:80"   # this machine only; put a reverse proxy in front
     depends_on:
       backend:
         condition: service_healthy   # wait until the voice model is loaded
@@ -32,6 +34,7 @@ services:
     environment:
       KOKORO_WORKERS: ${WORKERS:-0}   # 0 = work it out from the CPUs
       KOKORO_THREADS: ${THREADS:-0}
+      KOKORO_LOG_TIMING: ${LOG_TIMING:-1}   # one line per sentence: timings only, never the text
       # Password-reset emails (optional; without them the reset link goes to this log).
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
