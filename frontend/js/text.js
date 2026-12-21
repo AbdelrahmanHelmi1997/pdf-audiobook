@@ -172,12 +172,27 @@ export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxL
 
 // ---------- Sentences ----------
 
+// Titles and initials whose full stop doesn't end the sentence: "Mrs. Dursley", "Prof. McGonagall",
+// "J. K. Rowling". ("No." and "U.S." are left out: they often do end a sentence.)
+const ENDS_WITH_ABBREVIATION =
+  /(?:^|[\s(“"'‘])(?:Mr|Mrs|Ms|Mx|Messrs|Mme|Mlle|Dr|Prof|Rev|Fr|St|Mt|Ft|Capt|Cmdr|Col|Gen|Lt|Sgt|Maj|Adm|Gov|Sen|Rep|Hon|Pres|Supt|Insp|Det|vs|e\.g|i\.e|cf|approx|Vol|Ch|Fig|pp|\p{Lu})\.$/u;
+
 function segmentSentences(paragraph, lang) {
+  let pieces;
   if (typeof Intl !== "undefined" && Intl.Segmenter) {
     const segmenter = new Intl.Segmenter(lang, { granularity: "sentence" });
-    return [...segmenter.segment(paragraph)].map((s) => s.segment.trim()).filter(Boolean);
+    pieces = [...segmenter.segment(paragraph)].map((s) => s.segment.trim()).filter(Boolean);
+  } else {
+    pieces = paragraph.split(/(?<=[.!?؟۔])\s+/).map((s) => s.trim()).filter(Boolean);
   }
-  return paragraph.split(/(?<=[.!?؟۔])\s+/).map((s) => s.trim()).filter(Boolean);
+  // Put back together what was split after a title or an initial.
+  const joined = [];
+  for (const piece of pieces) {
+    const previous = joined[joined.length - 1];
+    if (previous && ENDS_WITH_ABBREVIATION.test(previous)) joined[joined.length - 1] = previous + " " + piece;
+    else joined.push(piece);
+  }
+  return joined;
 }
 
 // A lone capitalized word ending in a period ("Dr.", "Mrs.") starts the next sentence, not ends the last.
