@@ -45,6 +45,21 @@ function lineLengthThreshold(lines) {
   return typicalLongLine * SHORT_LINE_RATIO;
 }
 
+// A chapter's big first letter is often a separate line at the bottom (or top) of the page:
+// "r. and Mrs. Dursley, of number four…" … "M". Put it back in front of the first line.
+function joinDropCap(lines) {
+  const filled = lines.map((l, i) => i).filter((i) => lines[i] !== "");
+  if (filled.length < 2) return;
+  for (const edge of [filled[filled.length - 1], filled[0]]) {
+    if (!/^\p{Lu}$/u.test(lines[edge])) continue;
+    const first = filled.find((i) => i !== edge);
+    if (!/^(?:\p{Ll}|\p{Lu}{2,}(?!\p{L}))/u.test(lines[first])) return; // "r. and Mrs." or "OOM. They"
+    lines[first] = lines[edge] + lines[first];
+    lines.splice(edge, 1);
+    return;
+  }
+}
+
 // Turns raw page text into paragraphs separated by "\n".
 export function cleanPageText(text) {
   // NFKC turns Arabic presentation forms (ﻓﻲ -> في) and ligatures (ﬁ -> fi) into plain letters.
@@ -56,6 +71,7 @@ export function cleanPageText(text) {
     .filter((line) => !PAGE_NUMBER_LINE.test(line))
     .filter((line) => line === "" || HAS_LETTER_OR_DIGIT.test(line)); // OCR specks such as "|" or "."
 
+  joinDropCap(lines);
   const shortLine = lineLengthThreshold(lines);
   const paragraphs = [];
   let current = "";
@@ -88,10 +104,10 @@ export function cleanPageText(text) {
   return paragraphs.join("\n");
 }
 
-// Letters only, lowercased: "Page 3" and "Page 4" match, and so do "12 CHAPTER ONE" and
-// "CHAPTER ONE |" (a page number or OCR specks on the same line as a running header).
+// Letters only, lowercased and without spaces: "Page 3" and "Page 4" match, and so do
+// "12 CHAPTER ONE", "CHAPTER ONE |" and the spaced-out "C H A P T E R O N E" of a chapter's first page.
 function lineKey(line) {
-  return (line.normalize("NFKC").toLowerCase().match(/\p{L}+/gu) || []).join(" ");
+  return (line.normalize("NFKC").toLowerCase().match(/\p{L}+/gu) || []).join("");
 }
 
 // Running headers ("CHAPTER ONE", "THE BOY WHO LIVED") don't end like a sentence does.
@@ -107,10 +123,13 @@ export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxL
   const withText = pages.filter((page) => HAS_LETTER_OR_DIGIT.test(page.text)).length;
   if (withText < 3) return pages;
 
-  // Find the header/footer candidate line indexes on each page (OCR specks like "|" don't count as lines).
+  // Find the header/footer candidate line indexes on each page. OCR specks like "|" and page
+  // numbers don't take a place: on "CHAPTER ONE / 1 / THE BOY WHO LIVED" all three are at the top.
   const candidatesPerPage = pages.map((page) => {
     const lines = page.text.split("\n");
-    const filled = lines.map((l, i) => i).filter((i) => HAS_LETTER_OR_DIGIT.test(lines[i]));
+    const filled = lines
+      .map((l, i) => i)
+      .filter((i) => HAS_LETTER_OR_DIGIT.test(lines[i]) && !PAGE_NUMBER_LINE.test(lines[i].trim()));
     const edge = new Set([...filled.slice(0, edgeLines), ...filled.slice(-edgeLines)]);
     return { lines, indexes: [...edge].filter((i) => lines[i].trim().length <= maxLength) };
   });
@@ -118,14 +137,16 @@ export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxL
   // Count on how many pages each candidate appears.
   const pageCounts = new Map();
   for (const { lines, indexes } of candidatesPerPage) {
-    for (const key of new Set(indexes.map((i) => lineKey(lines[i])).filter(Boolean))) {
+    for (const key of new Set(indexes.map((i) => lineKey(lines[i])).filter((key) => key.length > 1))) {
       pageCounts.set(key, (pageCounts.get(key) || 0) + 1);
     }
   }
 
   const needed = Math.max(2, withText * minShare);
   const isRepeatedEdgeLine = (line) => {
-    const count = pageCounts.get(lineKey(line)) || 0;
+    const key = lineKey(line);
+    if (key.length < 2) return false; // a drop cap ("M"), put back by joinDropCap
+    const count = pageCounts.get(key) || 0;
     if (count >= needed) return true;
     const trimmed = line.trim();
     return count >= minRepeats && trimmed.length <= maxHeaderLength && !ENDS_LIKE_SENTENCE.test(trimmed);
@@ -133,6 +154,18 @@ export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxL
   return pages.map((page, p) => {
     const { lines, indexes } = candidatesPerPage[p];
     const toRemove = new Set(indexes.filter((i) => isRepeatedEdgeLine(lines[i])));
+    // A chapter title can take two lines ("THE LETTERS" / "FROM NO ONE"); only the first one
+    // repeats as a header. Short all-caps lines straight after a removed top line go too.
+    const filled = lines.map((l, i) => i).filter((i) => HAS_LETTER_OR_DIGIT.test(lines[i]) && !PAGE_NUMBER_LINE.test(lines[i].trim()));
+    let top = 0;
+    while (top < filled.length && toRemove.has(filled[top])) top++;
+    if (top > 0) {
+      for (; top < filled.length; top++) {
+        const line = lines[filled[top]].trim();
+        if (/\p{Ll}/u.test(line) || line.length > maxHeaderLength || ENDS_LIKE_SENTENCE.test(line) || lineKey(line).length < 2) break;
+        toRemove.add(filled[top]);
+      }
+    }
     return { ...page, text: lines.filter((_, i) => !toRemove.has(i)).join("\n") };
   });
 }
@@ -247,7 +280,9 @@ export function joinSentencesAcrossPages(pages) {
 
 // Full pipeline: raw pages from pdf.js or OCR -> cleaned pages + sentence list.
 export function processPages(rawPages) {
-  const cleaned = removeRepeatedLines(rawPages).map((page) => {
+  // Some PDFs wrap page numbers in invisible control characters (U+0091), which hides them from PAGE_NUMBER_LINE.
+  const plain = rawPages.map((page) => ({ ...page, text: page.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, "") }));
+  const cleaned = removeRepeatedLines(plain).map((page) => {
     const text = cleanPageText(page.text);
     return { pageNumber: page.pageNumber, text, lang: detectLanguage(text) };
   });
