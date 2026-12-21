@@ -3,8 +3,10 @@ const MIN_SENTENCE_LENGTH = 12; // shorter pieces (like "Dr.") get merged into a
 const SHORT_LINE_RATIO = 0.75; // a line shorter than this share of the page's longest lines ends a paragraph
 
 const DIGITS = "\\d٠-٩۰-۹"; // Latin, Arabic-Indic and Persian digits
+const HAS_LETTER_OR_DIGIT = new RegExp(`[\\p{L}${DIGITS}]`, "u");
+// "12", "- 12 -", "Page 12", "12 of 300", and a bare "Page" whose number OCR missed.
 const PAGE_NUMBER_LINE = new RegExp(
-  `^[\\s\\-–—]*(?:(?:page|p\\.?|صفحة)\\s*)?[${DIGITS}]+(?:\\s*(?:of|/|من)\\s*[${DIGITS}]+)?[\\s\\-–—]*$`,
+  `^[\\s\\-–—|]*(?:(?:(?:page|p\\.?|صفحة)\\s*)?[${DIGITS}]+(?:\\s*(?:of|/|من)\\s*[${DIGITS}]+)?|page|صفحة)[\\s\\-–—|]*$`,
   "i"
 );
 
@@ -51,7 +53,8 @@ export function cleanPageText(text) {
     .split("\n")
     .map(foldArabicLetterVariants)
     .map((line) => line.replace(/[ \t\u00A0]+/g, " ").trim())
-    .filter((line) => !PAGE_NUMBER_LINE.test(line));
+    .filter((line) => !PAGE_NUMBER_LINE.test(line))
+    .filter((line) => line === "" || HAS_LETTER_OR_DIGIT.test(line)); // OCR specks such as "|" or "."
 
   const shortLine = lineLengthThreshold(lines);
   const paragraphs = [];
@@ -85,19 +88,29 @@ export function cleanPageText(text) {
   return paragraphs.join("\n");
 }
 
-// Replaces digits so "Page 3" and "Page 4" count as the same repeated line.
+// Letters only, lowercased: "Page 3" and "Page 4" match, and so do "12 CHAPTER ONE" and
+// "CHAPTER ONE |" (a page number or OCR specks on the same line as a running header).
 function lineKey(line) {
-  return line.replace(new RegExp(`[${DIGITS}]+`, "g"), "#").replace(/\s+/g, " ").trim().toLowerCase();
+  return (line.normalize("NFKC").toLowerCase().match(/\p{L}+/gu) || []).join(" ");
 }
 
-// Removes short lines that repeat at the top or bottom of most pages (headers/footers).
-export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxLength = 80 } = {}) {
-  if (pages.length < 3) return pages;
+// Running headers ("CHAPTER ONE", "THE BOY WHO LIVED") don't end like a sentence does.
+const ENDS_LIKE_SENTENCE = /[.!?؟…,;:]["'”’»)\]]*$/;
 
-  // Find the header/footer candidate line indexes on each page.
+// Removes short lines at the top or bottom of pages that are headers or footers:
+// - any short line found there on at least half of the pages that have text, or
+// - a heading-like line (no sentence punctuation at the end) found there on at least
+//   `minRepeats` pages. Novels alternate the book and chapter titles, and the chapter one
+//   changes every chapter, so neither is on half the pages.
+// Pages without text yet (scanned pages still waiting for OCR) are not counted.
+export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxLength = 80, minRepeats = 3, maxHeaderLength = 60 } = {}) {
+  const withText = pages.filter((page) => HAS_LETTER_OR_DIGIT.test(page.text)).length;
+  if (withText < 3) return pages;
+
+  // Find the header/footer candidate line indexes on each page (OCR specks like "|" don't count as lines).
   const candidatesPerPage = pages.map((page) => {
     const lines = page.text.split("\n");
-    const filled = lines.map((l, i) => i).filter((i) => lines[i].trim() !== "");
+    const filled = lines.map((l, i) => i).filter((i) => HAS_LETTER_OR_DIGIT.test(lines[i]));
     const edge = new Set([...filled.slice(0, edgeLines), ...filled.slice(-edgeLines)]);
     return { lines, indexes: [...edge].filter((i) => lines[i].trim().length <= maxLength) };
   });
@@ -105,15 +118,21 @@ export function removeRepeatedLines(pages, { edgeLines = 2, minShare = 0.5, maxL
   // Count on how many pages each candidate appears.
   const pageCounts = new Map();
   for (const { lines, indexes } of candidatesPerPage) {
-    for (const key of new Set(indexes.map((i) => lineKey(lines[i])))) {
+    for (const key of new Set(indexes.map((i) => lineKey(lines[i])).filter(Boolean))) {
       pageCounts.set(key, (pageCounts.get(key) || 0) + 1);
     }
   }
 
-  const needed = pages.length * minShare;
+  const needed = Math.max(2, withText * minShare);
+  const isRepeatedEdgeLine = (line) => {
+    const count = pageCounts.get(lineKey(line)) || 0;
+    if (count >= needed) return true;
+    const trimmed = line.trim();
+    return count >= minRepeats && trimmed.length <= maxHeaderLength && !ENDS_LIKE_SENTENCE.test(trimmed);
+  };
   return pages.map((page, p) => {
     const { lines, indexes } = candidatesPerPage[p];
-    const toRemove = new Set(indexes.filter((i) => pageCounts.get(lineKey(lines[i])) >= needed));
+    const toRemove = new Set(indexes.filter((i) => isRepeatedEdgeLine(lines[i])));
     return { ...page, text: lines.filter((_, i) => !toRemove.has(i)).join("\n") };
   });
 }
@@ -189,11 +208,49 @@ export function buildSentences(pages) {
   return sentences;
 }
 
-// Full pipeline: raw pages from pdf.js -> cleaned pages + sentence list.
+// ---------- Sentences split by a page break ----------
+
+const SENTENCE_END = /[.!?؟…:]["'”’»)\]]*$/;
+const MIN_BODY_PARAGRAPH = 40; // shorter last paragraphs may be a heading; leave them alone
+
+// A sentence that runs over a page break ("…standing on the corner" | "of Privet Drive, but…",
+// or "swoop-" | "ing past…") is joined back together on the earlier page, so it is spoken in
+// one go instead of as two broken halves. Only neighbouring pages that both have text.
+export function joinSentencesAcrossPages(pages) {
+  const result = pages.map((page) => ({ ...page }));
+  for (let i = 1; i < result.length; i++) {
+    const previous = result[i - 1];
+    const next = result[i];
+    if (next.pageNumber !== previous.pageNumber + 1 || !previous.text || !next.text) continue;
+
+    const before = previous.text.split("\n");
+    const after = next.text.split("\n");
+    const last = before[before.length - 1];
+    const first = after[0];
+    if (last.length < MIN_BODY_PARAGRAPH || SENTENCE_END.test(last)) continue;
+    // OCR sometimes misses a full stop, so a capital letter after a page break (often a new
+    // chapter) is only joined when the earlier page clearly stopped mid-sentence.
+    if (!/^\p{Ll}/u.test(first) && !/[,;—–]$/.test(last)) continue;
+
+    const hyphenated = /\p{L}-$/u.test(last) && /^\p{Ll}/u.test(first);
+    const [fragment] = segmentSentences(first, next.lang || "en");
+    if (!fragment) continue;
+    before[before.length - 1] = hyphenated ? last.slice(0, -1) + fragment : last + " " + fragment;
+    const rest = first.slice(first.indexOf(fragment) + fragment.length).trim();
+    if (rest) after[0] = rest;
+    else after.shift();
+    previous.text = before.join("\n");
+    next.text = after.join("\n");
+  }
+  return result;
+}
+
+// Full pipeline: raw pages from pdf.js or OCR -> cleaned pages + sentence list.
 export function processPages(rawPages) {
-  const pages = removeRepeatedLines(rawPages).map((page) => {
+  const cleaned = removeRepeatedLines(rawPages).map((page) => {
     const text = cleanPageText(page.text);
     return { pageNumber: page.pageNumber, text, lang: detectLanguage(text) };
   });
+  const pages = joinSentencesAcrossPages(cleaned).map((page) => ({ ...page, lang: detectLanguage(page.text) }));
   return { pages, sentences: buildSentences(pages) };
 }
