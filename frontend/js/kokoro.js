@@ -154,14 +154,19 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
 
   // Stops the requests in progress too: after a skip or pause their sentences are not
   // needed soon, and the server drops them if it has not started on them yet.
-  function cancelAllJobs() {
+  // keepKey: the one sentence still wanted (about to be played); its request goes on.
+  function cancelAllJobs(keepKey = null) {
+    const kept = queue.filter((job) => job.key === keepKey);
+    queue = queue.filter((job) => job.key !== keepKey);
     cancelQueuedJobs();
+    queue = kept;
     for (const job of running.values()) {
+      if (job.key === keepKey) continue;
       cache.delete(job.key);
       job.controller.abort();
       job.reject(codedError("canceled"));
     }
-    running.clear();
+    for (const key of [...running.keys()]) if (key !== keepKey) running.delete(key);
   }
 
   function pump() {
@@ -222,8 +227,10 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
     while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value); // oldest first
   }
 
+  const keyFor = (text, speed) => `${voice}|${speed}|${text}`;
+
   function generateAudio(text, speed, { urgent }) {
-    const key = `${voice}|${speed}|${text}`;
+    const key = keyFor(text, speed);
     if (cache.has(key)) {
       if (urgent) promote(key);
       return cache.get(key);
@@ -317,9 +324,10 @@ export function createKokoroEngine({ onStatus = () => {}, synthesizeSpeech = syn
       await playAudio(audio);
     },
 
-    cancel() {
+    // keep (optional): the sentence about to be played; its audio, ready or on its way, is kept.
+    cancel({ keep = null, rate = 1 } = {}) {
       playToken++;
-      cancelAllJobs();
+      cancelAllJobs(keep ? keyFor(keep.text, speedFor(rate)) : null);
       currentSource?.stop(); // fires "ended", which settles the pending speak()
     },
   };

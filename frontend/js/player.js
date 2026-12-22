@@ -40,8 +40,17 @@ export function createPlayer({
     onStateChange(value);
   }
 
-  function cancelEngines() {
-    for (const engine of engines) engine.cancel();
+  // keep: a sentence whose audio is still wanted (about to be played), so its request goes on.
+  function cancelEngines(keep = null) {
+    for (const engine of engines) engine.cancel({ keep, rate });
+  }
+
+  // While paused, start making the current sentence now, so Play starts at once.
+  function prepareCurrent() {
+    const sentence = sentences[currentIndex];
+    if (!sentence || isPlaying) return;
+    cancelEngines(sentence); // drop what was prepared for an earlier position
+    engineFor(sentence).prepare?.(sentence, { rate });
   }
 
   function wake() {
@@ -49,10 +58,10 @@ export function createPlayer({
     wakeUp = null;
   }
 
-  function halt() {
+  function halt(keep = null) {
     runToken++;
     wake(); // a loop waiting for more sentences ends now
-    cancelEngines();
+    cancelEngines(keep);
     setPlaying(false);
   }
 
@@ -109,7 +118,7 @@ export function createPlayer({
     currentIndex = Math.min(Math.max(fromIndex, 0), sentences.length - 1);
     errorsInARow = 0;
     const token = ++runToken;
-    cancelEngines();
+    cancelEngines(sentences[currentIndex]); // its audio may be ready or on its way: keep it
     for (const engine of engines) engine.unlock?.(); // must happen inside the user's click / key press
     setPlaying(true);
     onSentenceStart(sentences[currentIndex].id); // show (and save) the new place at once, even if paused right away
@@ -118,7 +127,8 @@ export function createPlayer({
 
   // speechSynthesis.pause() is unreliable in Chrome, so pause = cancel and remember the sentence.
   function pause() {
-    halt();
+    halt(sentences[currentIndex]); // Play again resumes this sentence, so let it finish
+    prepareCurrent();
   }
 
   function resume() {
@@ -137,6 +147,7 @@ export function createPlayer({
     const pageNumber = sentences[Math.min(currentIndex, sentences.length - 1)].pageNumber;
     currentIndex = sentences.findIndex((s) => s.pageNumber === pageNumber);
     onSentenceStart(sentences[currentIndex].id);
+    prepareCurrent();
   }
 
   // Move to a sentence; keeps playing from there if playing, otherwise just selects it.
@@ -148,6 +159,7 @@ export function createPlayer({
     } else {
       currentIndex = target;
       onSentenceStart(sentences[target].id);
+      prepareCurrent();
     }
   }
 
@@ -165,9 +177,11 @@ export function createPlayer({
     wake();
   }
 
-  // Changing speed or voice restarts the current sentence so the change is heard at once.
+  // Changing speed or voice restarts the current sentence so the change is heard at once
+  // (or, while paused, prepares it again in the new voice).
   function restartIfPlaying() {
     if (isPlaying) play(currentIndex);
+    else prepareCurrent();
   }
 
   return {

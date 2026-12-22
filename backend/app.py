@@ -86,8 +86,9 @@ def int_env(name: str, default: int) -> int:
 CPUS = available_cpus()
 # Measured on this model: one sentence gets faster with more threads up to ~8 and slower
 # after that. With 4 CPUs, 1 worker x 4 threads beat 2 x 2 both for one sentence (0.19x vs
-# 0.31x real time) and for several at once (0.18x vs 0.23x). So: one worker per 8 cores.
-WORKERS = int_env("KOKORO_WORKERS", max(1, CPUS // 8))
+# 0.31x real time) and for several at once (0.18x vs 0.23x). So: one worker per 8 cores
+# (rounded up, so no worker gets more than 8 threads: 4 cores -> 1 x 4, 14 cores -> 2 x 7).
+WORKERS = int_env("KOKORO_WORKERS", max(1, math.ceil(CPUS / 8)))
 THREADS = int_env("KOKORO_THREADS", max(1, CPUS // WORKERS))
 MAX_WAITING = int_env("KOKORO_MAX_QUEUE", 64)  # requests waiting for a worker before 503s
 # Read-ahead requests are turned away much sooner, so a busy server spends its time on

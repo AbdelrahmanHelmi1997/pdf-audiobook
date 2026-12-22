@@ -7,7 +7,7 @@
 # Optional settings (environment variables or a .env file next to this one):
 #   PORT     port on the host (default 8080)
 #   BIND     address the port listens on (default 127.0.0.1 = this machine only)
-#   WORKERS  sentences the backend makes at the same time (default: 1 per 8 cores, at least 1)
+#   WORKERS  sentences the backend makes at the same time (default: 1 per 8 cores, rounded up)
 #   THREADS  CPU cores each of those uses (default: the available cores split between workers)
 #   CPUS     cap on the CPU cores the backend may use (default: all of them)
 #   MODEL    kokoro-v1.0.onnx (best quality, default) or kokoro-v1.0.int8.onnx (smaller, for <1 GB RAM)
