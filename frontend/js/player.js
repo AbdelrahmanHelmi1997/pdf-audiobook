@@ -2,6 +2,7 @@ const noop = () => {};
 const START_DELAY_MS = 50; // Chrome can drop a speak() call made right after cancel()
 const MAX_ERRORS_IN_A_ROW = 3;
 const FATAL_ERRORS = new Set(["not-allowed", "language-unavailable", "voice-unavailable"]);
+const PREPARE_DELAY_MS = 250; // while paused, prepare a sentence only once the listener stops on it
 const LOOKAHEAD_SENTENCES = 3; // engines may start preparing these early (needed for neural voices)
 
 // A queue player that speaks one sentence at a time using voice engines.
@@ -45,12 +46,20 @@ export function createPlayer({
     for (const engine of engines) engine.cancel({ keep, rate });
   }
 
-  // While paused, start making the current sentence now, so Play starts at once.
+  // While paused, start making the current sentence, so Play starts at once. It waits a moment
+  // first: the server can't stop a sentence it has started, so holding an arrow key or jumping
+  // around shouldn't start work on every sentence passed on the way.
+  let prepareTimer = null;
   function prepareCurrent() {
+    clearTimeout(prepareTimer);
     const sentence = sentences[currentIndex];
     if (!sentence || isPlaying) return;
     cancelEngines(sentence); // drop what was prepared for an earlier position
-    engineFor(sentence).prepare?.(sentence, { rate });
+    prepareTimer = setTimeout(() => {
+      prepareTimer = null;
+      if (isPlaying || sentences[currentIndex] !== sentence) return;
+      engineFor(sentence).prepare?.(sentence, { rate });
+    }, PREPARE_DELAY_MS);
   }
 
   function wake() {
@@ -118,6 +127,7 @@ export function createPlayer({
     currentIndex = Math.min(Math.max(fromIndex, 0), sentences.length - 1);
     errorsInARow = 0;
     const token = ++runToken;
+    clearTimeout(prepareTimer); // playing asks for the sentence itself
     cancelEngines(sentences[currentIndex]); // its audio may be ready or on its way: keep it
     for (const engine of engines) engine.unlock?.(); // must happen inside the user's click / key press
     setPlaying(true);
